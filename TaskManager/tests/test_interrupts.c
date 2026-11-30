@@ -1,4 +1,5 @@
 #include "tasks.h"
+#include "common/ui.h"
 
 #include <libndls.h>
 #include <stdio.h>
@@ -11,7 +12,7 @@ static unsigned interrupt_mask(void) {
 
 int main(void) {
     const char *error;
-    if (!native_open(&error)) { show_msgbox("TaskManager IRQ test", error); return 1; }
+    if (!native_open(&error)) { ui_message("TaskManager IRQ test", error); return 1; }
     unsigned original = interrupt_mask();
     unsigned states[] = {0x80u, 0xc0u};
     /* Keep IRQs masked while exercising both FIQ states in SDK context. */
@@ -33,7 +34,7 @@ int main(void) {
     char result[128];
     snprintf(result, sizeof(result), "%s: nested IRQ/FIQ restoration. Initial %02X, final %02X, failures %u.",
              failures ? "FAIL" : "PASS", original, final, failures);
-    show_msgbox("TaskManager IRQ test", result);
+    ui_message("TaskManager IRQ test", result);
     wait_no_key_pressed();
     refresh_osscr();
     return failures ? 1 : 0;

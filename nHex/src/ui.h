@@ -2,6 +2,7 @@
 #define NHEX_UI_H
 
 #include "editor.h"
+#include "../../common/language.h"
 
 #include <stdbool.h>
 

@@ -27,17 +27,3 @@ size_t text_next(const char *text, uint32_t *scalar) {
     *scalar = value;
     return count;
 }
-
-size_t text_utf16(const char *text, uint16_t *out, size_t capacity) {
-    size_t used = 0, count, units;
-    uint32_t scalar;
-    if (!capacity) return 0;
-    while ((count = text_next(text, &scalar)) != 0) {
-        units = scalar > 0xffff ? 2 : 1;
-        if (units > capacity - 1 - used) break;
-        used += text_put_utf16(scalar, out + used);
-        text += count;
-    }
-    out[used] = 0;
-    return used;
-}

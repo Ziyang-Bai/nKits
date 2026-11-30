@@ -17,6 +17,7 @@ int copy_u16(uint16_t *dst, int cap, const uint16_t *src) {
 
 void shorten_tail(char *out, size_t cap, const char *text) {
     size_t len;
+    const char *tail;
     if (!cap) return;
     if (!text) {
         out[0] = 0;
@@ -31,7 +32,9 @@ void shorten_tail(char *out, size_t cap, const char *text) {
         out[0] = 0;
         return;
     }
-    snprintf(out, cap, "...%s", text + len - (cap - 4));
+    tail = text + len - (cap - 4);
+    while (((unsigned char)*tail & 0xc0) == 0x80) ++tail;
+    snprintf(out, cap, "...%s", tail);
 }
 
 const char *base_name(const char *path) {

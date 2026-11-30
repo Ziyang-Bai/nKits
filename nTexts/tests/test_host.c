@@ -1,3 +1,4 @@
+#include "app_language.h"
 #include "chapter_rules.h"
 #include "crc32.h"
 #include "file_replace.h"
@@ -158,6 +159,35 @@ static int u16_ascii_equal(const uint16_t *text, const char *ascii) {
     size_t i = 0;
     while (text[i] && ascii[i] && text[i] == (unsigned char)ascii[i]) ++i;
     return text[i] == 0 && ascii[i] == 0;
+}
+
+static int test_shorten_tail_utf8(void) {
+    static const struct {
+        const char *name;
+        size_t capacity;
+        const char *expected;
+    } cases[] = {
+        {"目录/中文阅读.txt", 12, "...读.txt"},
+        {"目录/中文阅读.txt", 14, "...阅读.txt"},
+        {"archive/第12章.txt", 10, "....txt"},
+        {"archive/第12章.txt", 11, "...章.txt"},
+        {"archive/第12章.txt", 12, "...2章.txt"},
+        {"中文.txt", sizeof("中文.txt"), "中文.txt"},
+        {"中文.txt", 1, ""},
+        {"中文.txt", 4, ""}
+    };
+    char out[64];
+    char unchanged[] = "unchanged";
+    size_t i;
+    for (i = 0; i < sizeof(cases) / sizeof(cases[0]); ++i) {
+        memset(out, 0xa5, sizeof(out));
+        shorten_tail(out, cases[i].capacity, cases[i].name);
+        CHECK(strcmp(out, cases[i].expected) == 0);
+        CHECK((unsigned char)out[cases[i].capacity] == 0xa5);
+    }
+    shorten_tail(unchanged, 0, "目录/中文阅读.txt");
+    CHECK(strcmp(unchanged, "unchanged") == 0);
+    return 1;
 }
 
 static int test_crc32_known_vector(void) {
@@ -1534,6 +1564,7 @@ typedef struct {
 
 int main(int argc, char **argv) {
     static const TestCase tests[] = {
+        {"test_shorten_tail_utf8", test_shorten_tail_utf8},
         {"test_crc32_known_vector", test_crc32_known_vector},
         {"test_ndless_rename_fallback", test_ndless_rename_fallback},
         {"test_storage_init_documents_directory", test_storage_init_documents_directory},

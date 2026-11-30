@@ -3,12 +3,16 @@
 
 #include "editor.h"
 #include "input.h"
+#include "ime.h"
+#include "../../common/language.h"
 
 #include <stdbool.h>
 
 
 typedef struct {
     bool initialized;
+    size_t left_x;
+    const ImeView *composition;
 } Ui;
 
 bool ui_init(Ui *ui);

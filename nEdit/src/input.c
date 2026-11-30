@@ -162,6 +162,8 @@ static InputEvent scan_input(bool *complete) {
         return complete_event(event(INPUT_CAPS_LOCK, caps_lock ? 1 : 0), complete);
     }
 
+    if (pressed(&KEY_NSPIRE_FLAG))
+        return complete_event(event(INPUT_IME_NEXT, 0), complete);
     if (control) {
         if (pressed(&KEY_NSPIRE_G)) {
             return complete_control_event(event(INPUT_GOTO, 0), complete);

@@ -48,6 +48,20 @@ jobs:
           cd nSee
           zip nsee-notices.zip LICENSE README.md third_party/libjpeg/README third_party/libpng/png.h
 
+      - name: Package nEdit data notices
+        run: |
+          python3 - <<'PY'
+          from pathlib import Path
+          from zipfile import ZipFile, ZIP_DEFLATED
+          root = Path("nEdit")
+          with ZipFile(root / "nedit-notices.zip", "w", ZIP_DEFLATED) as archive:
+              for folder in ("encoding", "pinyin"):
+                  for path in sorted((root / folder).rglob("*")):
+                      if path.is_file() and (path.suffix == ".md" or
+                          path.name.lower().startswith(("license", "copying", "notice"))):
+                          archive.write(path, path.relative_to(root))
+          PY
+
       - name: Build calculator packages
         run: make VERSION="$NKITS_VERSION" COMMIT="$NKITS_COMMIT" STAGE="$NKITS_STAGE"
 
@@ -57,7 +71,11 @@ jobs:
           name: nKits-${{ env.NKITS_VERSION }}-${{ env.NKITS_COMMIT }}
           path: |
             nHex/nhex.tns
+            nHex/nhex-legacy.tns
             nEdit/nedit.tns
+            nEdit/nedit-legacy.tns
+            nEdit/pinyin/nedit-pinyin.tns
+            nEdit/nedit-notices.zip
             nUSB/nusb.tns
             nUSB/tools/nusb-diag.tns
             nClock/nclock.tns
@@ -87,7 +105,11 @@ jobs:
             Download the individual .tns files below. Source is available at the tagged revision. Copyright and license notices are in the corresponding source files; LICENSE and the nSee notices archive are attached.
           files: |
             nHex/nhex.tns
+            nHex/nhex-legacy.tns
             nEdit/nedit.tns
+            nEdit/nedit-legacy.tns
+            nEdit/pinyin/nedit-pinyin.tns
+            nEdit/nedit-notices.zip
             nUSB/nusb.tns
             nUSB/tools/nusb-diag.tns
             nClock/nclock.tns
@@ -142,7 +164,7 @@ jobs:
 
           shopt -s globstar nullglob
           files=(packages/**/*.tns)
-          gh release upload nightly "${files[@]}" packages/LICENSE packages/nSee/nsee-notices.zip --clobber
+          gh release upload nightly "${files[@]}" packages/LICENSE packages/nSee/nsee-notices.zip packages/nEdit/nedit-notices.zip --clobber
 
           {
             echo "Unstable nKits tools built from $GH_REPO@$GITHUB_SHA."

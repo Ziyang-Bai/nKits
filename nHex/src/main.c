@@ -1,4 +1,5 @@
 #include "app.h"
+#include "common/association.h"
 
 #include <libndls.h>
 
@@ -9,6 +10,7 @@ int main(int argc, char **argv) {
     if (argc > 0) {
         enable_relative_paths(argv);
     }
+    association_init(argc > 0 ? argv[0] : NULL);
     if (!app_init(&app, initial_path)) {
         return 1;
     }

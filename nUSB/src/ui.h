@@ -15,7 +15,7 @@ typedef struct {
 bool ui_init(Ui *ui);
 void ui_destroy(Ui *ui);
 void ui_draw(Ui *ui, const App *app);
-void ui_error(Ui *ui, const char *message);
+void ui_draw_error(Ui *ui, const char *message);
 void ui_present(Ui *ui);
 
 #endif

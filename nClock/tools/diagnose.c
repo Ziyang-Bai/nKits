@@ -2,6 +2,7 @@
 #include "diagnose.h"
 #include "clock.h"
 #include "resident.h"
+#include "../../common/ui.h"
 
 #include <libndls.h>
 #include <errno.h>
@@ -183,7 +184,7 @@ void clock_diag_finish(int result) {
                  result ? "Diagnostic stopped. Send this report:" :
                  cancelled ? "Diagnostic cancelled. Report:" : "Diagnostic complete. Send this report:",
                  report_path);
-        show_msgbox("nClock diagnostic result", message);
+        ui_message("nClock diagnostic result", message);
     }
     resident_unlock(mask);
     errno = saved_errno;
@@ -271,7 +272,7 @@ bool clock_diag_start(const char *build) {
              "Restart before running nClock again.", report_path);
     clock_diag("confirmation-before", 0);
     if (failed) goto error;
-    unsigned choice = show_msgbox_2b("nClock diagnostics", message, "Run", "Cancel");
+    unsigned choice = ui_confirm("nClock diagnostics", message, "Run", "Cancel");
     clock_diag("confirmation-after", choice);
     if (failed) goto error;
     if (choice != 1) {
@@ -298,7 +299,7 @@ error:
         char message[240];
         snprintf(message, sizeof(message), "Cannot create or save the diagnostic report. Free internal storage and retry.\n"
                  "No clock test was started.\n%s", active ? report_path : "");
-        show_msgbox("nClock diagnostics", message);
+        ui_message("nClock diagnostics", message);
     }
     resident_unlock(mask);
     errno = saved_errno;

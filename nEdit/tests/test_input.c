@@ -97,6 +97,8 @@ static void test_actions(void) {
         KeyFrame frame;
         InputAction action;
     } cases[] = {
+        {{{KEY_NSPIRE_FLAG.id}, 1}, INPUT_IME_NEXT},
+        {{{KEY_NSPIRE_CTRL.id, KEY_NSPIRE_FLAG.id}, 2}, INPUT_IME_NEXT},
         {{{KEY_NSPIRE_CAT.id}, 1}, INPUT_SYMBOLS},
         {{{KEY_NSPIRE_TRIG.id}, 1}, INPUT_SYMBOLS},
         {{{KEY_NSPIRE_VAR.id}, 1}, INPUT_SYMBOLS},

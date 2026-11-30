@@ -7,8 +7,8 @@
 #include <stdlib.h>
 #include <string.h>
 
-#define VISIBLE_ROWS 4u
-#define DETAIL_ROWS 5u
+#define VISIBLE_ROWS (UI_VISIBLE_ROWS / 2)
+#define DETAIL_ROWS ((UI_VISIBLE_ROWS - 1) / 2u)
 #define T(en, zh, fr) ui_text(en, zh, fr)
 
 static UiCanvas canvas;
@@ -73,7 +73,7 @@ static void text(int y, const char *format, ...) {
     va_start(args, format);
     vsnprintf(line, sizeof(line), format, args);
     va_end(args);
-    ui_draw_text(canvas.gc, line, 10, y, Regular10, theme->fg);
+    ui_draw_row_text(canvas.gc, line, 10, y, UI_WIDTH - 20, Regular10, theme->fg);
 }
 
 static void clear(const char *heading) {
@@ -103,48 +103,41 @@ static unsigned key(void) {
 }
 
 static void message(const char *heading, const char *body, int result) {
-    ndialog_t *dlg = ndlg_create(heading);
-    if (!dlg) return;
-    if (!strcmp(body, "CX 4.5.5.79 / CX II 6.4.0.74 and Ndless r2023 required")) {
-        ndlg_add_label(dlg, T("Required:", "需要：", "Requis :"));
-        ndlg_add_label(dlg, "CX: 4.5.5.79 / CX II: 6.4.0.74");
-        ndlg_add_label(dlg, "Ndless r2023");
-    } else ndlg_add_label(dlg, error_text(body));
+    char text[512];
+    if (!strcmp(body, "CX 4.5.5.79 / CX II 6.4.0.74 and Ndless r2023 required"))
+        snprintf(text, sizeof(text), "%s\nCX: 4.5.5.79 / CX II: 6.4.0.74\nNdless r2023",
+            T("Required:", "需要：", "Requis :"));
+    else snprintf(text, sizeof(text), "%s", error_text(body));
     if (result) {
-        char line[48];
-        snprintf(line, sizeof(line), "%s: %d", T("Code", "代码", "Code"), result);
-        ndlg_add_label(dlg, line);
+        size_t used = strlen(text);
+        snprintf(text + used, sizeof(text) - used, "\n%s: %d", T("Code", "代码", "Code"), result);
     }
-    ui_show(dlg);
+    ui_message(heading, text);
 }
 
 static bool confirm(const Object *object) {
-    ndialog_t *dlg = ndlg_create(object->kind == OBJECT_TASK ?
+    char text[320];
+    snprintf(text, sizeof(text), "%.8s @ %08lX\n%s\n%s", object->name, (unsigned long)object->address,
+        T("May freeze the OS or lose data.", "可能导致死机或数据丢失。", "Risque : blocage, perte de données."),
+        T("Only act on objects you know.", "仅操作用途明确的对象。", "Objet connu uniquement."));
+    return ui_confirm(object->kind == OBJECT_TASK ?
         T("Terminate task?", "终止任务？", "Terminer la tâche ?") :
-        T("Delete object?", "删除对象？", "Supprimer l'objet ?"));
-    if (!dlg) return false;
-    char line[64];
-    snprintf(line, sizeof(line), "%.8s @ %08lX", object->name, (unsigned long)object->address);
-    ndlg_add_label(dlg, line);
-    ndlg_add_label(dlg, T("May freeze the OS or lose data.", "可能导致死机或数据丢失。", "Risque : blocage, perte de données."));
-    ndlg_add_label(dlg, T("Only act on objects you know.", "仅操作用途明确的对象。", "Objet connu uniquement."));
-    int proceed = 0;
-    ndlg_add_checkbox(dlg, object->kind == OBJECT_TASK ?
-        T("Terminate", "终止", "Terminer") : T("Delete", "删除", "Supprimer"), &proceed);
-    return ui_show(dlg) && proceed;
+        T("Delete object?", "删除对象？", "Supprimer l'objet ?"), text,
+        object->kind == OBJECT_TASK ? T("Terminate", "终止", "Terminer") : T("Delete", "删除", "Supprimer"),
+        T("Cancel", "取消", "Annuler")) == 1;
 }
 
 static void field(unsigned *index, unsigned page, const char *label, const char *format, ...) {
     unsigned row = (*index)++;
     if (row / DETAIL_ROWS != page) return;
-    int y = 42 + (int)(row % DETAIL_ROWS) * 31;
-    ui_draw_text(canvas.gc, label, 10, y, Regular9, theme->muted);
+    int y = UI_LIST_Y + UI_ROW_HEIGHT + (int)(row % DETAIL_ROWS) * UI_ROW_HEIGHT * 2;
+    ui_draw_row_text(canvas.gc, label, 10, y, UI_WIDTH - 20, Regular9, theme->muted);
     char value[96];
     va_list args;
     va_start(args, format);
     vsnprintf(value, sizeof(value), format, args);
     va_end(args);
-    ui_draw_text(canvas.gc, value, 12, y + 14, Regular10, theme->fg);
+    ui_draw_row_text(canvas.gc, value, 12, y + UI_ROW_HEIGHT, UI_WIDTH - 24, Regular10, theme->fg);
 }
 
 static unsigned detail_fields(const Object *object, unsigned page) {
@@ -208,11 +201,10 @@ static void details(Object selected) {
         }
         clear(title(selected.kind));
         unsigned pages = detail_fields(&live, page);
-        text(26, "%s %u/%u", T("Page", "页", "Page"), page + 1, pages);
-        ui_draw_text(canvas.gc, T("Left/Right: page  R: refresh", "左/右：翻页  R：刷新", "←→ page  R: actualiser"),
-            8, 200, Regular9, theme->muted);
+        text(UI_LIST_Y, "%s %u/%u", T("Page", "页", "Page"), page + 1, pages);
         char hint[96];
-        snprintf(hint, sizeof(hint), "1: %s  Esc: %s",
+        snprintf(hint, sizeof(hint), "←→%s R:%s 1:%s Esc:%s",
+            T("page", "翻页", "page"), T("refresh", "刷新", "actu."),
             selected.kind == OBJECT_TASK ? T("terminate", "终止", "terminer") : T("delete", "删除", "supprimer"),
             T("back", "返回", "retour"));
         ui_draw_footer(canvas.gc, theme, hint);
@@ -257,17 +249,18 @@ static void listing(ObjectKind kind) {
             refresh = false;
         }
         clear(title(kind));
-        text(26, "%s: %u   %u/%u", T("Objects", "对象", "Objets"), count, count ? selection + 1 : 0, count);
+        text(UI_LIST_Y, "%s: %u   %u/%u  ↑↓ ←→", T("Objects", "对象", "Objets"), count, count ? selection + 1 : 0, count);
         unsigned first = selection / VISIBLE_ROWS * VISIBLE_ROWS;
         for (unsigned i = first; i < count && i < first + VISIBLE_ROWS; ++i) {
             const Object *object = objects + i;
-            int y = 48 + (int)(i - first) * 38;
+            int y = UI_LIST_Y + UI_ROW_HEIGHT + (int)(i - first) * UI_ROW_HEIGHT * 2;
             char line[128];
             bool selected = i == selection;
             snprintf(line, sizeof(line), "%.8s @ %08lX%s", object->name,
                 (unsigned long)object->address, kind == OBJECT_TASK && object->address == native_current() ? " *" : "");
-            ui_draw_row(canvas.gc, theme, y, line, selected);
-            if (selected) ui_fill(canvas.gc, 4, y + 18, UI_WIDTH - 8, 18, theme->highlight_bg);
+            if (selected) ui_fill(canvas.gc, 4, y - 2, UI_WIDTH - 8, 2 * UI_ROW_HEIGHT - 1, theme->highlight_bg);
+            ui_draw_row_text(canvas.gc, line, 10, y, UI_WIDTH - 20, Regular10,
+                selected ? theme->highlight_fg : theme->fg);
             if (kind == OBJECT_TASK)
                 snprintf(line, sizeof(line), "%s | %s %u", status(object->data.task.status), T("Priority", "优先级", "Priorité"), object->data.task.priority);
             else if (kind == OBJECT_POOL)
@@ -277,12 +270,10 @@ static void listing(ObjectKind kind) {
                 snprintf(line, sizeof(line), "%s: %08X", T("Flags", "标志", "Indicateurs"), object->data.event.flags);
             else
                 snprintf(line, sizeof(line), "%u/%u | %s: %u", object->data.queue.available, object->data.queue.size, T("Msgs", "消息", "Msgs"), object->data.queue.messages);
-            ui_draw_text(canvas.gc, line, 10, y + 17, Regular9,
+            ui_draw_row_text(canvas.gc, line, 10, y + UI_ROW_HEIGHT, UI_WIDTH - 20, Regular9,
                 selected ? theme->highlight_fg : theme->muted);
         }
         if (!count) text(70, "%s", T("No objects", "无对象", "Aucun objet"));
-        ui_draw_text(canvas.gc, T("↑↓ select  ←→ page", "↑↓ 选择  ←→ 翻页", "↑↓ choisir  ←→ page"),
-            8, 200, Regular9, theme->muted);
         ui_draw_footer(canvas.gc, theme,
             T("1/R: refresh  Enter: info  Esc: back", "1/R：刷新  Enter：详情  Esc：返回", "1/R: actu.  Enter: infos  Esc: retour"));
         present();
@@ -304,14 +295,14 @@ static void listing(ObjectKind kind) {
 
 static void settings(void) {
     for (;;) {
-        ndialog_t *dlg = ndlg_create(title(4));
-        if (!dlg) return;
         int off = 0;
-        ndlg_add_label(dlg, T("Temporary interrupt pause", "临时关闭中断", "Pause temporaire des interruptions"));
-        ndlg_add_label(dlg, T("Timers and USB will pause.", "定时器和 USB 将暂停。", "Minuteries et USB en pause."));
-        ndlg_add_label(dlg, T("Enter/Esc restores the prior state.", "实体 Enter/Esc 恢复原状态。", "Enter/Esc : rétablir l'état initial."));
-        ndlg_add_checkbox(dlg, T("Turn interrupts off", "关闭中断", "Couper les interruptions"), &off);
-        if (!ui_show(dlg) || !off) return;
+        UiField fields[] = {
+            {.label = T("Temporary interrupt pause", "临时关闭中断", "Pause temporaire des interruptions"), .type = UI_FIELD_LABEL},
+            {.label = T("Timers and USB will pause.", "定时器和 USB 将暂停。", "Minuteries et USB en pause."), .type = UI_FIELD_LABEL},
+            {.label = T("Enter/Esc restores the prior state.", "实体 Enter/Esc 恢复原状态。", "Enter/Esc : rétablir l'état initial."), .type = UI_FIELD_LABEL},
+            {.label = T("Turn interrupts off", "关闭中断", "Couper les interruptions"), .type = UI_FIELD_CHECK, .value = &off}
+        };
+        if (!ui_form(title(4), fields, sizeof(fields) / sizeof(*fields)) || !off) return;
         wait_no_key_pressed();
         clear(title(4));
         text(56, "%s", T("Interrupts: off", "中断：关闭", "Interruptions : coupées"));
@@ -333,7 +324,7 @@ static void settings(void) {
 int task_ui(void) {
     ui_language_init();
     if (nl_ndless_rev() < 2023) {
-        show_msgbox("TaskManager", T("Ndless r2023 required", "需要 Ndless r2023", "Ndless r2023 requis"));
+        ui_message("TaskManager", T("Ndless r2023 required", "需要 Ndless r2023", "Ndless r2023 requis"));
         return 1;
     }
     const char *error;

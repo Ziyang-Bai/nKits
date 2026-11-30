@@ -5,12 +5,12 @@
 #include <stddef.h>
 #include <stdint.h>
 
-#define CLOCK_WIDTH 104
 #define CLOCK_HEIGHT 11
 #define CLOCK_CONFIG_SIZE 80
 #define CLOCK_MAX_DELAY UINT32_MAX
 #define CLOCK_LAST_SECOND 4294967295LL
 #define CLOCK_TEXT_SIZE 20
+#define CLOCK_MAX_WIDTH (15 * 6 + 2) /* 49710d 06:28:15 */
 #define CLOCK_WARN 1u
 #define CLOCK_ALARM 2u
 
@@ -27,6 +27,13 @@ typedef struct {
     bool reboot, check_time, flip, warned, foreground, disabled;
 } Clock;
 
+typedef struct {
+    volatile uint16_t *pixels;
+    unsigned x, y, width;
+    uint16_t saved[CLOCK_MAX_WIDTH * CLOCK_HEIGHT];
+    uint16_t painted[CLOCK_MAX_WIDTH * CLOCK_HEIGHT];
+} ClockOverlay;
+
 void clock_defaults(Clock *clock);
 int clock_month_days(int year, int month);
 bool clock_from_date(const ClockDate *date, int64_t *seconds);
@@ -40,9 +47,12 @@ uint32_t clock_remaining(const Clock *clock, uint32_t raw);
 void clock_update(Clock *clock, uint32_t raw);
 unsigned clock_alert(Clock *clock);
 unsigned clock_blink(const Clock *clock, uint32_t raw);
-void clock_move(Clock *clock, int dx, int dy);
+void clock_move(Clock *clock, uint32_t raw, int dx, int dy);
 void clock_text(const Clock *clock, uint32_t raw, char text[CLOCK_TEXT_SIZE]);
+void clock_bounds(const Clock *clock, uint32_t raw, unsigned *x, unsigned *y, unsigned *width);
 void clock_draw(const Clock *clock, uint32_t raw, volatile uint16_t *pixels);
+void clock_overlay_clear(ClockOverlay *overlay, volatile uint16_t *pixels);
+void clock_overlay_draw(ClockOverlay *overlay, const Clock *clock, uint32_t raw, volatile uint16_t *pixels);
 void clock_label(volatile uint16_t *pixels, int x, int y, const char *text, uint16_t fg, uint16_t bg);
 void clock_big(const Clock *clock, uint32_t raw, volatile uint16_t *pixels);
 void clock_encode(const Clock *clock, uint32_t raw, unsigned char data[CLOCK_CONFIG_SIZE]);

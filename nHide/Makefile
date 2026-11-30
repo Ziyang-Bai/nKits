@@ -35,7 +35,7 @@ build/resident_build.h: ../common/build_id.py FORCE
 		--flags '$(CPPFLAGS) $(CFLAGS) $(LDFLAGS) $(ZEHNFLAGS)' \
 		Makefile $(wildcard src/*.c src/*.h) ../common/resident.c ../common/resident.h \
 		../common/resident_gate.S ../common/explorer.c ../common/explorer.h \
-		../common/explorer_gate.S ../common/ui.c ../common/ui.h \
+		../common/explorer_gate.S ../common/ui.c ../common/ui.h ../common/language.h \
 		../common/draw.c ../common/draw.h ../version.h
 
 $(OBJECTS): build/resident_build.h

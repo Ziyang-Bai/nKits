@@ -6,6 +6,7 @@
 #include "reader_index.h"
 #include "settings.h"
 #include "text_engine.h"
+#include "../common/ui.h"
 #include <libndls.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -54,8 +55,9 @@ static int progress_cb(uint32_t done, uint32_t total, void *ctx) {
     ui_fill(r->gc, 0, 0, UI_WIDTH, UI_HEIGHT, ui_themes[r->app->theme].bg);
     snprintf(msg, sizeof(msg), L("首次索引: %lu%%  Esc取消", "Indexing: %lu%%  Esc cancel", "Indexation : %lu%%  Esc annuler"),
              total ? (unsigned long)(((uint64_t)done * 100u) / total) : 0ul);
-    ui_draw_text(r->gc, msg, 42, 104, Regular10, ui_themes[r->app->theme].fg);
-    gui_gc_finish(r->gc);
+    ui_draw_paragraph(r->gc, msg, 10, 100, UI_WIDTH - 20, 2 * UI_ROW_HEIGHT,
+                      Regular10, ui_themes[r->app->theme].fg, 0);
+    ui_gc_finish(r->gc);
     gui_gc_blit_to_screen(r->gc);
     return 1;
 }
@@ -200,7 +202,7 @@ static void draw_page(Reader *r) {
         }
     }
     gui_gc_setColorRGB(r->gc, (t->muted >> 16) & 255, (t->muted >> 8) & 255, t->muted & 255);
-    gui_gc_drawLine(r->gc, 0, UI_HEIGHT - 18, UI_WIDTH, UI_HEIGHT - 18);
+    gui_gc_drawLine(r->gc, 0, UI_FOOTER_Y, UI_WIDTH, UI_FOOTER_Y);
     if (r->search_active) {
         snprintf(status, sizeof(status), "%s", TXT_SEARCH_MODE_HINT);
     } else {
@@ -208,8 +210,8 @@ static void draw_page(Reader *r) {
                  (unsigned long)(r->page + 1), (unsigned long)r->index.page_count,
                  (unsigned long)percent_for_reader(r), text_encoding_name(r->text.encoding));
     }
-    ui_draw_text(r->gc, status, 6, UI_HEIGHT - 15, Regular9, t->muted);
-    gui_gc_finish(r->gc);
+    ui_draw_footer(r->gc, t, status);
+    ui_gc_finish(r->gc);
     gui_gc_blit_to_screen(r->gc);
 }
 
@@ -420,45 +422,19 @@ static void do_jump(Reader *r) {
 }
 
 static void file_info(Reader *r) {
-    const UiTheme *t = &ui_themes[r->app->theme];
     char path[68];
     char name[72];
-    char line[128];
-    int y;
+    char text[640];
     shorten_tail(name, sizeof(name), base_name(r->text.path));
     shorten_tail(path, sizeof(path), r->text.path);
-    for (;;) {
-        gui_gc_begin(r->gc);
-        ui_draw_header(r->gc, t, L("文件信息", "File info", "Infos sur le fichier"));
-        snprintf(line, sizeof(line), L("名称: %s", "Name: %s", "Nom : %s"), name);
-        ui_draw_text(r->gc, line, 10, 42, Regular10, t->fg);
-        ui_draw_text(r->gc, L("路径:", "Path:", "Chemin :"), 10, 64, Regular10, t->fg);
-        y = ui_draw_wrapped(r->gc, path, 10, 82, UI_WIDTH - 20, Regular9, t->fg);
-        if (y < 112) y = 112;
-
-        snprintf(line, sizeof(line), L("大小: %lu 字节", "Size: %lu bytes", "Taille : %lu octets"), (unsigned long)r->text.size);
-        ui_draw_text(r->gc, line, 10, y, Regular9, t->fg);
-        y += 18;
-        snprintf(line, sizeof(line), L("编码: %s", "Encoding: %s", "Encodage : %s"), text_encoding_name(r->text.encoding));
-        ui_draw_text(r->gc, line, 10, y, Regular9, t->fg);
-        y += 18;
-        snprintf(line, sizeof(line), L("行数: %lu", "Lines: %lu", "Lignes : %lu"), (unsigned long)r->index.total_source_lines);
-        ui_draw_text(r->gc, line, 10, y, Regular9, t->fg);
-        y += 18;
-        snprintf(line, sizeof(line), L("页数: %lu", "Pages: %lu", "Pages : %lu"), (unsigned long)r->index.page_count);
-        ui_draw_text(r->gc, line, 10, y, Regular9, t->fg);
-        y += 18;
-        snprintf(line, sizeof(line), L("修改: %lu", "Modified: %lu", "Modifié : %lu"), (unsigned long)r->text.mtime);
-        ui_draw_text(r->gc, line, 10, y, Regular9, t->fg);
-
-        ui_draw_footer(r->gc, t, TXT_ESC_OR_ENTER_BACK);
-        gui_gc_finish(r->gc);
-        gui_gc_blit_to_screen(r->gc);
-
-        y = wait_key();
-        wait_release();
-        if (y == 5 || y == 6) return;
-    }
+    snprintf(text, sizeof(text),
+             L("名称: %s\n路径: %s\n大小: %lu 字节\n编码: %s\n行数: %lu\n页数: %lu\n修改: %lu",
+               "Name: %s\nPath: %s\nSize: %lu bytes\nEncoding: %s\nLines: %lu\nPages: %lu\nModified: %lu",
+               "Nom : %s\nChemin : %s\nTaille : %lu octets\nEncodage : %s\nLignes : %lu\nPages : %lu\nModifié : %lu"),
+             name, path, (unsigned long)r->text.size, text_encoding_name(r->text.encoding),
+             (unsigned long)r->index.total_source_lines, (unsigned long)r->index.page_count,
+             (unsigned long)r->text.mtime);
+    app_message(r->gc, r->app, L("文件信息", "File info", "Infos sur le fichier"), text);
 }
 
 static int choose_encoding(Reader *r) {

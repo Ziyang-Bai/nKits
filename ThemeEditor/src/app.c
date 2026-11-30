@@ -3,7 +3,7 @@
 #include "resident.h"
 #include "resident_build.h"
 #include "version.h"
-#include "common/draw.h"
+#include "common/ui.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -15,6 +15,7 @@
 #define CONFIG_PATH "/documents/themeeditor.cfg"
 #define ORIGINAL_PATH "/documents/themeeditor.original"
 #define FILE_LIMIT 65536
+#define L(en, zh, fr) ui_text(en, zh, fr)
 
 static struct {
     Theme theme;
@@ -39,16 +40,17 @@ static void clear_native_input(void) {
     native_shifted = false;
 }
 
-static void wide(uint16_t *out, size_t cap, const char *text) {
-    size_t i = 0;
-    while (i + 1 < cap && text[i]) { out[i] = (unsigned char)text[i]; ++i; }
-    out[i] = 0;
-}
-
 static bool numeric(const char *subtitle, const char *label, int *value, int low, int high) {
-    if (!native) return show_1numeric_input(title, subtitle, label, value, low, high) != 0;
+    if (!native) {
+        int next = *value;
+        UiField field = {.label = label, .type = UI_FIELD_NUMBER,
+            .value = &next, .min = low, .max = high, .step = 1};
+        if (!ui_form(subtitle, &field, 1)) return false;
+        *value = next;
+        return true;
+    }
     uint16_t t[32], s[192], l[256];
-    wide(t, 32, title); wide(s, 192, subtitle); wide(l, 256, label);
+    ui_utf8_to_u16(title, t, 32); ui_utf8_to_u16(subtitle, s, 192); ui_utf8_to_u16(label, l, 256);
     int (*dialog)(int, const uint16_t *, const uint16_t *, const uint16_t *, int *, int, int, int) =
         resident_native(e__show_1NumericInput);
     unsigned mask = resident_lock();
@@ -61,11 +63,12 @@ static bool numeric(const char *subtitle, const char *label, int *value, int low
 }
 
 static bool question(const char *message) {
-    if (!native) return show_msgbox_2b(title, message, "Yes", "No") == 1;
-    uint16_t t[32], m[256];
-    static const uint16_t yes[] = {'Y','e','s',0}, no[] = {'N','o',0};
+    const char *yes_text = L("Yes", "是", "Oui"), *no_text = L("No", "否", "Non");
+    if (!native) return ui_confirm(title, message, yes_text, no_text) == 1;
+    uint16_t t[32], m[256], yes[8], no[8];
     unsigned actions;
-    wide(t, 32, title); wide(m, 256, message);
+    ui_utf8_to_u16(title, t, 32); ui_utf8_to_u16(message, m, 256);
+    ui_utf8_to_u16(yes_text, yes, 8); ui_utf8_to_u16(no_text, no, 8);
     int result = resident_question(t, m, yes, no, &actions);
     clear_native_input();
     return result == 1;
@@ -73,16 +76,24 @@ static bool question(const char *message) {
 
 static void message(const char *text) {
     if (quiet) return;
-    if (!native) { show_msgbox(title, text); return; }
-    uint16_t t[32], m[384];
-    static const uint16_t ok[] = {'O','K',0}, back[] = {'B','a','c','k',0};
+    text = ui_error(text);
+    if (!native) { ui_message(title, text); return; }
+    uint16_t t[32], m[384], ok[16], back[16];
     unsigned actions;
-    wide(t, 32, title); wide(m, 384, text);
+    ui_utf8_to_u16(title, t, 32); ui_utf8_to_u16(text, m, 384);
+    ui_utf8_to_u16(L("OK", "确定", "OK"), ok, 16); ui_utf8_to_u16(L("Back", "返回", "Retour"), back, 16);
     resident_question(t, m, ok, back, &actions);
     clear_native_input();
 }
 
 static int menu(const char *subtitle, const char *const *items, unsigned count) {
+    if (!native) {
+        UiCanvas canvas;
+        if (!ui_canvas_open(&canvas)) { message(L("Cannot open the menu display.", "无法打开菜单显示界面。", "Impossible d'afficher le menu.")); return -1; }
+        int choice = ui_menu(&canvas, subtitle, items, count, 0);
+        ui_canvas_close(&canvas);
+        return choice;
+    }
     char text[256];
     size_t used = 0;
     int choice = 1;
@@ -224,14 +235,14 @@ static bool save_theme(void) {
     }
     if (!save_file(app->path, file_data, used)) return false;
     app->dirty = false;
-    if (!save_config()) message("Theme saved. Could not remember its path or editor settings.");
+    if (!save_config()) message(L("Theme saved. Could not remember its path or editor settings.", "主题已保存，但无法记住路径或编辑器设置。", "Thème enregistré. Impossible de mémoriser le chemin ou les réglages."));
     return true;
 }
 
 static bool load_theme(const char *path) {
     int size = read_file(path, file_data, sizeof(file_data));
     if (size < 0 || !theme_decode(&app->theme, file_data, (size_t)size)) {
-        message("Cannot open theme: read error, no matching names, or invalid/duplicate RGB entries. Nothing was changed.");
+        message(L("Cannot open theme: read error, no matching names, or invalid/duplicate RGB entries. Nothing was changed.", "无法打开主题：读取错误、名称不匹配，或 RGB 项无效/重复。未做任何更改。", "Impossible d'ouvrir le thème : lecture, noms ou entrées RGB invalides/dupliquées. Aucun changement."));
         return false;
     }
     if (path != app->path) strcpy(app->path, path);
@@ -255,7 +266,7 @@ static bool choose_path(char path[256]) {
     const char *join = folder[0] && folder[strlen(folder) - 1] == '/' ? "" : "/";
     int n = snprintf(path, 256, "%s%s%s%s%s%s", root, slash, folder, join, name, suffix);
     if (!name[0] || n < 0 || n >= 256 || strncmp(path, "/documents/", 11)) {
-        message("Theme path is too long or outside My Documents.");
+        message(L("Theme path is too long or outside My Documents.", "主题路径过长或不在“我的文档”内。", "Chemin trop long ou hors de Mes documents."));
         return false;
     }
     return true;
@@ -267,15 +278,15 @@ static void save_as(void) {
     int fd = file_open(path, O_RDONLY);
     if (fd >= 0) {
         file_close(fd);
-        if (!question("Replace this existing theme?")) return;
-    } else if (file_errno() != ENOENT) { message("Cannot access destination."); return; }
+        if (!question(L("Replace this existing theme?", "替换已有主题？", "Remplacer ce thème existant ?"))) return;
+    } else if (file_errno() != ENOENT) { message(L("Cannot access destination.", "无法访问目标位置。", "Destination inaccessible.")); return; }
     strcpy(old, app->path);
     strcpy(app->path, path);
-    if (!save_theme()) { strcpy(app->path, old); message("Save failed. Theme remains in memory; original file or .themeeditor.backup is kept."); }
+    if (!save_theme()) { strcpy(app->path, old); message(L("Save failed. Theme remains in memory; original file or .themeeditor.backup is kept.", "保存失败。主题仍在内存中，原文件或 .themeeditor.backup 已保留。", "Échec de l'enregistrement. Thème en mémoire ; original ou .themeeditor.backup conservé.")); }
 }
 
 static void reset_colors(void) {
-    if (!question("Restore the original OS colors? The current theme file is not overwritten.")) return;
+    if (!question(L("Restore the original OS colors? The current theme file is not overwritten.", "恢复系统原始配色？不会覆盖当前主题文件。", "Rétablir les couleurs d'origine ? Le fichier du thème ne sera pas écrasé."))) return;
     memcpy(app->theme.colors, app->original, sizeof(app->original));
     theme_platform_apply(&app->platform, &app->theme);
     app->dirty = false;
@@ -290,8 +301,12 @@ static void menu_callback(void *button, unsigned command, unsigned event) {
 }
 
 static void about(void) {
-    message("ThemeEditor / nKits\n" NKITS_VERSION " (" NKITS_COMMIT ")\n" NKITS_STAGE
-            "\nOriginal ThemeEditor: Levak, 2013.\nIndependent GPL-3.0 implementation.");
+    message(L("ThemeEditor / nKits\n" NKITS_VERSION " (" NKITS_COMMIT ")\n" NKITS_STAGE
+            "\nOriginal ThemeEditor: Levak, 2013.\nIndependent GPL-3.0 implementation.",
+            "ThemeEditor / nKits\n" NKITS_VERSION " (" NKITS_COMMIT ")\n" NKITS_STAGE
+            "\n原版 ThemeEditor：Levak，2013。\n独立实现，遵循 GPL-3.0 许可。",
+            "ThemeEditor / nKits\n" NKITS_VERSION " (" NKITS_COMMIT ")\n" NKITS_STAGE
+            "\nThemeEditor original : Levak, 2013.\nImplémentation indépendante GPL-3.0."));
 }
 
 static bool association_remove(void) {
@@ -319,8 +334,8 @@ static bool association_remove(void) {
 
 static void uninstall(void) {
     const char *error;
-    if (!question("Restore colors and remove ThemeEditor settings? Theme files are kept. Remove a startup copy yourself.")) return;
-    if (!association_remove()) { message("Could not remove the theme association. Installation settings were kept."); return; }
+    if (!question(L("Restore colors and remove ThemeEditor settings? Theme files are kept. Remove a startup copy yourself.", "恢复配色并移除 ThemeEditor 设置？保留主题文件；请自行移除开机启动副本。", "Rétablir les couleurs et supprimer les réglages ? Thèmes conservés. Retirez vous-même la copie de démarrage."))) return;
+    if (!association_remove()) { message(L("Could not remove the theme association. Installation settings were kept.", "无法移除主题关联，已保留安装设置。", "Impossible de retirer l'association. Réglages conservés.")); return; }
     if (!theme_platform_menu(&app->platform, false, app->menu_action, &error)) { message(error); return; }
     memcpy(app->theme.colors, app->original, sizeof(app->original));
     theme_platform_apply(&app->platform, &app->theme);
@@ -330,7 +345,7 @@ static void uninstall(void) {
     app->request = false;
     if ((file_remove(CONFIG_PATH) && file_errno() != ENOENT) ||
         (file_remove(ORIGINAL_PATH) && file_errno() != ENOENT)) {
-        message("Could not remove settings. Original colors and OS menu were restored.");
+        message(L("Could not remove settings. Original colors and OS menu were restored.", "无法移除设置。已恢复原始配色和系统菜单。", "Impossible de supprimer les réglages. Couleurs et menu d'origine rétablis."));
         return;
     }
     app->removed = true;
@@ -342,15 +357,16 @@ static void uninstall(void) {
 }
 
 static void options(void) {
-    static const char *const items[] = {"UI", "Entry", "Reset", "Uninstall", "About"};
-    int action = menu("Options", items, 5);
+    const char *const items[] = {L("UI", "界面", "Interface"), L("Entry", "菜单入口", "Entrée"),
+        L("Reset", "重置", "Réinitialiser"), L("Uninstall", "卸载", "Désinstaller"), L("About", "关于", "À propos")};
+    int action = menu(L("Options", "选项", "Options"), items, 5);
     if (action == 0) {
-        static const char *const modes[] = {"Both", "Live", "List"};
-        int mode = menu("Interface", modes, 3);
+        const char *const modes[] = {L("Both", "列表与实时", "Les deux"), L("Live", "实时", "Direct"), L("List", "列表", "Liste")};
+        int mode = menu(L("Interface", "界面", "Interface"), modes, 3);
         if (mode >= 0) app->mode = (unsigned)mode;
     } else if (action == 1) {
         const char *error;
-        bool enable = question("Enable ThemeEditor in Home > Settings? Disable removes only this entry.");
+        bool enable = question(L("Enable ThemeEditor in Home > Settings? Disable removes only this entry.", "在主页 > 设置中启用 ThemeEditor？选择“否”仅移除此入口。", "Activer ThemeEditor dans Accueil > Réglages ? Non retire uniquement cette entrée."));
         if (theme_platform_menu(&app->platform, enable, app->menu_action, &error)) app->patch = enable;
         else message(error);
     } else if (action == 2) reset_colors();
@@ -361,8 +377,8 @@ static void options(void) {
 
 static void transform(bool random) {
     unsigned first = app->index, count = 1;
-    static const char *const scopes[] = {"Selected item", "All items"};
-    int scope = menu("Apply to", scopes, 2);
+    const char *const scopes[] = {L("Selected item", "当前项目", "Élément sélectionné"), L("All items", "全部项目", "Tous les éléments")};
+    int scope = menu(L("Apply to", "应用范围", "Appliquer à"), scopes, 2);
     if (scope < 0) return;
     if (scope == 1) { first = 0; count = app->theme.count; }
     if (random) theme_random(&app->theme, first, count, app->column, &app->seed);
@@ -371,9 +387,11 @@ static void transform(bool random) {
 }
 
 static void native_editor(void) {
-    static const char *const home[] = {"Colors", "Files", "Options"};
-    static const char *const colors[] = {"RGB", "Item", "Invert", "Random", "Column"};
-    static const char *const files[] = {"Open", "Save", "Save as", "New"};
+    const char *const home[] = {L("Colors", "颜色", "Couleurs"), L("Files", "文件", "Fichiers"), L("Options", "选项", "Options")};
+    const char *const colors[] = {"RGB", L("Item", "项目", "Élément"), L("Invert", "反色", "Inverser"),
+        L("Random", "随机", "Aléatoire"), L("Column", "配色列", "Colonne")};
+    const char *const files[] = {L("Open", "打开", "Ouvrir"), L("Save", "保存", "Enregistrer"),
+        L("Save as", "另存为", "Enregistrer sous"), L("New", "新建", "Nouveau")};
     while (!app->removed) {
         char label[128];
         snprintf(label, sizeof(label), "%u/%u %.30s", app->index + 1, app->theme.count, app->theme.names[app->index]);
@@ -382,7 +400,8 @@ static void native_editor(void) {
         if (action == 0) {
             action = menu(label, colors, 5);
             if (action == 0) {
-                static const char *const channels[] = {"Red (0-255)", "Green (0-255)", "Blue (0-255)"};
+                const char *const channels[] = {L("Red (0-255)", "红 (0-255)", "Rouge (0-255)"),
+                    L("Green (0-255)", "绿 (0-255)", "Vert (0-255)"), L("Blue (0-255)", "蓝 (0-255)", "Bleu (0-255)")};
                 for (unsigned c = 0; c < 3; ++c) {
                     unsigned shift = (2 - c) * 8;
                     uint32_t *color = &app->theme.colors[app->index][app->column];
@@ -393,27 +412,27 @@ static void native_editor(void) {
                 }
             } else if (action == 1) {
                 int index = (int)app->index + 1;
-                if (numeric("Select item", "Item number", &index, 1, (int)app->theme.count)) app->index = (unsigned)index - 1;
+                if (numeric(L("Select item", "选择项目", "Choisir un élément"), L("Item number", "项目编号", "Numéro"), &index, 1, (int)app->theme.count)) app->index = (unsigned)index - 1;
             } else if (action == 2 || action == 3) transform(action == 3);
             else if (action == 4) {
-                if (app->platform.stride == 1) message("CX II has a single color palette.");
+                if (app->platform.stride == 1) message(L("CX II has a single color palette.", "CX II 只有一列配色。", "CX II n'a qu'une palette."));
                 else app->column ^= 1;
             }
         } else if (action == 1) {
-            action = menu("Files", files, 4);
+            action = menu(L("Files", "文件", "Fichiers"), files, 4);
             if (action == 0) {
                 char path[256];
                 if (app->dirty && !app->path[0]) save_as();
-                if (app->dirty && !save_theme()) { message("Save failed. Open was cancelled."); continue; }
-                message("Select a .theme.tns file in the chooser. Its button is labelled Save; opening does not overwrite it.");
+                if (app->dirty && !save_theme()) { message(L("Save failed. Open was cancelled.", "保存失败，已取消打开。", "Échec de l'enregistrement. Ouverture annulée.")); continue; }
+                message(L("Select a .theme.tns file in the chooser. Its button is labelled Save; opening does not overwrite it.", "在选择器中选择 .theme.tns 文件。按钮标为“保存”，但打开不会覆盖文件。", "Choisissez un fichier .theme.tns. Le bouton indique Enregistrer, mais l'ouverture ne l'écrase pas."));
                 if (choose_path(path)) load_theme(path);
             } else if (action == 1) {
                 if (!app->path[0]) save_as();
-                else if (!save_theme()) message("Save failed. Keep this session open or use Save as.");
+                else if (!save_theme()) message(L("Save failed. Keep this session open or use Save as.", "保存失败。请保持此会话打开，或使用“另存为”。", "Échec de l'enregistrement. Gardez la session ouverte ou utilisez Enregistrer sous."));
             } else if (action == 2) save_as();
             else if (action == 3) {
                 if (app->dirty && !app->path[0]) save_as();
-                if (app->dirty && !save_theme()) { message("Save failed. New was cancelled."); continue; }
+                if (app->dirty && !save_theme()) { message(L("Save failed. New was cancelled.", "保存失败，已取消新建。", "Échec de l'enregistrement. Création annulée.")); continue; }
                 memcpy(app->theme.colors, app->original, sizeof(app->original));
                 app->path[0] = 0;
                 apply();
@@ -446,10 +465,10 @@ static void event(void *data, struct s_ns_event *ev) {
         if (!app->removed) {
             if (app->dirty && !app->path[0]) save_as();
             if (app->dirty && app->path[0] && !save_theme()) {
-                message("Save failed. Use Save as, or restore original colors before exiting.");
+                message(L("Save failed. Use Save as, or restore original colors before exiting.", "保存失败。请另存为，或在退出前恢复原始配色。", "Échec de l'enregistrement. Enregistrez sous un autre nom ou rétablissez les couleurs avant de quitter."));
                 again = true;
             } else if (app->dirty) again = true;
-            if (!again && !save_config()) message("Could not remember editor settings. Saved theme files are kept.");
+            if (!again && !save_config()) message(L("Could not remember editor settings. Saved theme files are kept.", "无法记住编辑器设置。已保存的主题文件不受影响。", "Impossible de mémoriser les réglages. Les thèmes enregistrés sont conservés."));
         }
     } while (again);
     if (screen_saved) resident_present_screen(app->screen);
@@ -605,17 +624,18 @@ static void picker(void) {
             text(22 + (int)c * 72, 176, line, ui_themes[0].fg);
         }
         box(250, 54, 60, 60, old); box(250, 134, 60, 60, value);
-        text(250, 34, "Old", ui_themes[0].fg); text(250, 114, "New", ui_themes[0].fg);
-        theme_ui_hint(198, "Arrows: RGB  0-9/A-F: hex  I/R: invert/random");
-        theme_ui_footer("Enter: apply    Esc: cancel");
+        text(250, 34, L("Old", "原色", "Avant"), ui_themes[0].fg); text(250, 114, L("New", "新色", "Après"), ui_themes[0].fg);
+        theme_ui_hint(198, L("Arrows: RGB  0-9/A-F: hex", "方向键 RGB 0-9/A-F 输入", "Flèches : RGB 0-9/A-F : hexa"));
+        theme_ui_footer(L("Enter: apply Esc: cancel I/R: invert/random", "Enter 应用 Esc 取消 I/R 反色/随机", "Entrée : appliquer Échap : annuler I/R : inv./aléa"));
         present(); pause_ui();
     }
     release_keys();
 }
 
 static void drawn_editor(void) {
-    if (!theme_ui_open(native)) { message("Cannot open the editor display."); return; }
+    if (!theme_ui_open(native)) { message(L("Cannot open the editor display.", "无法打开编辑器显示界面。", "Impossible d'afficher l'éditeur.")); return; }
     unsigned previous = 0, repeat = 0, offset = 0;
+    const unsigned visible = UI_VISIBLE_ROWS - 3;
     release_keys();
     while (!app->removed) {
         unsigned key = input(&previous, &repeat);
@@ -630,23 +650,24 @@ static void drawn_editor(void) {
         if (key & INVERT) { theme_invert(&app->theme, 0, app->theme.count, app->column); apply(); }
         if (key & RANDOM) { theme_random(&app->theme, 0, app->theme.count, app->column, &app->seed); apply(); }
         if (key & MENU) { native_editor(); release_keys(); previous = repeat = 0; }
-        char line[128];
+        char line[384];
         snprintf(line, sizeof(line), "ThemeEditor   %u/%u   %s%s", app->index + 1, app->theme.count,
-                 app->column ? "Color" : "B&W", app->dirty ? " *" : "");
+                 app->column ? L("Color", "彩色", "Couleur") : L("B&W", "黑白", "N&B"), app->dirty ? " *" : "");
         frame(line);
-        unsigned first = app->index >= 8 ? app->index - 7 : 0;
-        for (unsigned i = first; i < app->theme.count && i < first + 8; ++i) {
-            int y = 30 + (int)(i - first) * 20;
+        unsigned first = app->index >= visible ? app->index - visible + 1 : 0;
+        for (unsigned i = first; i < app->theme.count && i < first + visible; ++i) {
+            int y = UI_LIST_Y + (int)(i - first) * UI_ROW_HEIGHT;
             const char *name = app->theme.names[i];
             size_t len = strlen(name);
             snprintf(line, sizeof(line), "%.48s", name + (offset < len ? offset : len));
             theme_ui_row(y, line, i == app->index);
             box(294, y + 1, 16, 14, app->theme.colors[i][app->column]);
         }
-        snprintf(line, sizeof(line), "RGB #%06lX   %.38s", (unsigned long)app->theme.colors[app->index][app->column], app->path[0] ? app->path : "Unsaved theme");
-        theme_ui_hint(188, line);
-        theme_ui_hint(202, "Enter: RGB  I/R: invert/random ALL  Tab: column");
-        theme_ui_footer("Menu: files/options/live  Esc: save + exit");
+        snprintf(line, sizeof(line), "RGB #%06lX   %s", (unsigned long)app->theme.colors[app->index][app->column],
+                 app->path[0] ? app->path : L("Unsaved theme", "未保存主题", "Thème non enregistré"));
+        theme_ui_hint(165, line);
+        theme_ui_hint(186, L("Enter: RGB I/R: invert/random ALL Tab: column", "Enter RGB I/R 全部反色/随机 Tab 列", "Entrée RGB I/R inv./aléa TOUT Tab colonne"));
+        theme_ui_footer(L("Menu: files/options/live Esc: save + exit", "Menu 文件/选项 Esc 保存退出", "Menu : fichiers/options Échap : sauver/quitter"));
         present(); pause_ui();
     }
     release_keys();
@@ -695,11 +716,12 @@ static int finish(bool fresh, int status) {
 int app_run(int argc, char **argv) {
     bool fresh;
     const char *error;
+    ui_language_init();
     native = false;
     theme_ui_init();
     quiet = nl_isstartup();
     app = resident_install(0x6e54484du, NKITS_BUILD_ID, &storage, sizeof(storage), tick, event, &fresh, &error);
-    if (!app) { if (!quiet) show_msgbox(title, error); quiet = false; return 1; }
+    if (!app) { if (!quiet) ui_message(title, ui_error(error)); quiet = false; return 1; }
     if (fresh) app->menu_action = menu_callback;
     app->foreground = true;
     bool initialized = !app->ready || app->removed;
@@ -709,11 +731,11 @@ int app_run(int argc, char **argv) {
         app->column = 1; app->index = app->mode = 0; app->patch = true;
         strcpy(app->path, "/documents/mytheme.theme.tns");
         if (!originals()) {
-            message("Cannot preserve original colors. Check themeeditor.original and its .themeeditor.backup file. No theme was applied.");
+            message(L("Cannot preserve original colors. Check themeeditor.original and its .themeeditor.backup file. No theme was applied.", "无法保留原始配色。请检查 themeeditor.original 及其 .themeeditor.backup 文件。未应用主题。", "Impossible de conserver les couleurs d'origine. Vérifiez themeeditor.original et sa copie .themeeditor.backup. Aucun thème appliqué."));
             return finish(fresh, 1);
         }
         if (!app->screen) app->screen = malloc(320 * 240 * sizeof(*app->screen));
-        if (!app->screen) { message("Cannot preserve the OS display: not enough memory."); return finish(fresh, 1); }
+        if (!app->screen) { message(L("Cannot preserve the OS display: not enough memory.", "内存不足，无法保留系统显示画面。", "Mémoire insuffisante pour conserver l'écran système.")); return finish(fresh, 1); }
         load_config();
         app->ready = true;
         app->removed = false;
@@ -755,10 +777,10 @@ int app_run(int argc, char **argv) {
         if (!app->removed) {
             if (app->dirty && !app->path[0]) save_as();
             if (app->dirty && app->path[0] && !save_theme()) {
-                message("Save failed. Colors remain in memory. Use Save as, or restore original colors before exiting.");
+                message(L("Save failed. Colors remain in memory. Use Save as, or restore original colors before exiting.", "保存失败，配色仍在内存中。请另存为，或在退出前恢复原始配色。", "Échec de l'enregistrement. Couleurs en mémoire. Enregistrez sous un autre nom ou rétablissez les couleurs avant de quitter."));
                 again = true;
             } else if (app->dirty) again = true;
-            if (!again && !save_config()) message("Could not remember editor settings. Saved theme files are kept.");
+            if (!again && !save_config()) message(L("Could not remember editor settings. Saved theme files are kept.", "无法记住编辑器设置。已保存的主题文件不受影响。", "Impossible de mémoriser les réglages. Les thèmes enregistrés sont conservés."));
         }
     } while (again);
     app->foreground = false;

@@ -3,6 +3,7 @@
 #include "app_log.h"
 #include "app_strings.h"
 #include "../version.h"
+#include "../common/ui.h"
 #include <errno.h>
 #include <libndls.h>
 #include <signal.h>
@@ -28,21 +29,33 @@ uint32_t app_locale;
 void wait_release(void);
 static void debug_error_page(const char *title, const char *where, const char *detail, int fatal);
 
-void app_message(Gc gc, const AppState *app, const char *title, const char *msg) {
-    const UiTheme *t = &ui_themes[app->theme];
+static unsigned draw_page(Gc gc, const UiTheme *t, const char *title, const char *text,
+                          gui_gc_Font font, unsigned top) {
+    int height = UI_FOOTER_Y - UI_LIST_Y - 6;
     gui_gc_begin(gc);
     ui_draw_header(gc, t, title);
-    ui_draw_text(gc, msg, 16, 84, Regular10, t->fg);
-    ui_draw_footer(gc, t, TXT_ENTER_CONTINUE);
-    gui_gc_finish(gc);
-    gui_gc_blit_to_screen(gc);
+    unsigned rows = (unsigned)ui_draw_paragraph(gc, text, 10, UI_LIST_Y, UI_WIDTH - 20,
+                                               height, font, t->fg, top);
+    unsigned visible = (unsigned)(height / ui_line_height(gc, font));
+    return rows > visible ? rows - visible : 0;
+}
+
+void app_message(Gc gc, const AppState *app, const char *title, const char *msg) {
+    const UiTheme *t = &ui_themes[app->theme];
+    unsigned top = 0;
+    wait_release();
     for (;;) {
-        if (isKeyPressed(KEY_NSPIRE_RET) || isKeyPressed(KEY_NSPIRE_ENTER) ||
-            isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_CLICK)) {
-            wait_release();
-            return;
-        }
-        msleep(25);
+        unsigned limit = draw_page(gc, t, title, msg, Regular10, top);
+        ui_draw_footer(gc, t, limit ?
+                       L("上下滚动 Enter/Esc返回", "Up/Down scroll Enter/Esc back", "Haut/Bas défiler Enter/Esc retour") :
+                       TXT_ESC_OR_ENTER_BACK);
+        ui_gc_finish(gc);
+        gui_gc_blit_to_screen(gc);
+        int key = wait_key();
+        wait_release();
+        if (key == 5 || key == 6) return;
+        if ((key == 1 || key == 3) && top) --top;
+        if ((key == 2 || key == 4) && top < limit) ++top;
     }
 }
 
@@ -82,6 +95,8 @@ static void debug_error_page(const char *title, const char *where, const char *d
     Gc gc = debug_state.gc;
     char head[64];
     char meta[96];
+    char text[512];
+    unsigned top = 0;
     if (!gc) return;
     if (app == &fallback_app) storage_app_defaults(&fallback_app);
     if (app->theme < 0 || app->theme > 2) app->theme = 0;
@@ -89,25 +104,25 @@ static void debug_error_page(const char *title, const char *where, const char *d
     snprintf(head, sizeof(head), "%s #%d", title, debug_state.error_count ? debug_state.error_count : 1);
     snprintf(meta, sizeof(meta), L("Ndless %u  HW subtype %u  lcd %d", "Ndless %u  HW subtype %u  lcd %d", "Ndless %u  mat. %u  écran %d"),
              nl_ndless_rev(), nl_hwsubtype(), (int)screen_type);
-    gui_gc_begin(gc);
-    ui_draw_header(gc, t, head);
-    ui_draw_text(gc, fatal ? L("程序已进入致命错误处理", "Fatal error", "Erreur fatale") :
-              L("程序捕获到错误", "An error occurred", "Une erreur est survenue"), 10, 38, Regular10, t->fg);
-    ui_draw_text(gc, L("位置:", "Where:", "Emplacement :"), 10, 70, Bold10, t->accent);
-    (void)ui_draw_wrapped(gc, where ? where : L("未知", "unknown", "inconnu"), 10, 88, UI_WIDTH - 20, Regular10, t->fg);
-    ui_draw_text(gc, L("详情:", "Details:", "Détails :"), 10, 122, Bold10, t->accent);
-    (void)ui_draw_wrapped(gc, detail ? detail : L("无", "none", "aucun"), 10, 140, UI_WIDTH - 20, Regular10, t->fg);
-    ui_draw_text(gc, meta, 10, 198, Regular9, t->muted);
-    ui_draw_footer(gc, t, fatal ? TXT_ESC_OR_ENTER_STAY : TXT_ESC_OR_ENTER_BACK);
-    gui_gc_finish(gc);
-    gui_gc_blit_to_screen(gc);
+    snprintf(text, sizeof(text), "%s\n%s\n%s\n%s\n%s\n%s",
+             fatal ? L("程序已进入致命错误处理", "Fatal error", "Erreur fatale") :
+             L("程序捕获到错误", "An error occurred", "Une erreur est survenue"),
+             L("位置:", "Where:", "Emplacement :"),
+             where ? where : L("未知", "unknown", "inconnu"),
+             L("详情:", "Details:", "Détails :"),
+             detail ? detail : L("无", "none", "aucun"), meta);
     for (;;) {
-        if (isKeyPressed(KEY_NSPIRE_RET) || isKeyPressed(KEY_NSPIRE_ENTER) ||
-            isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_CLICK)) {
-            wait_release();
-            if (!fatal) return;
-        }
-        msleep(25);
+        int key;
+        unsigned limit = draw_page(gc, t, head, text, Regular10, top);
+        ui_draw_footer(gc, t, fatal ? TXT_ESC_OR_ENTER_STAY :
+                       L("上下滚动 Enter/Esc返回", "Up/Down scroll Enter/Esc back", "Haut/Bas défiler Enter/Esc retour"));
+        ui_gc_finish(gc);
+        gui_gc_blit_to_screen(gc);
+        key = wait_key();
+        wait_release();
+        if ((key == 5 || key == 6) && !fatal) return;
+        if (key == 1 && top) --top;
+        if (key == 2 && top < limit) ++top;
     }
 }
 
@@ -174,7 +189,7 @@ int wait_key(void) {
 
 int choose_list_rows(Gc gc, AppState *app, const char *title, const char **items,
                             const uint16_t *first, size_t stride, int count, int zero_pick) {
-    int sel = 0, top = 0, key, visible = 9;
+    int sel = 0, top = 0, key, visible = UI_VISIBLE_ROWS;
     const UiTheme *t = &ui_themes[app->theme];
     if (count <= 0) return -1;
     for (;;) {
@@ -182,19 +197,15 @@ int choose_list_rows(Gc gc, AppState *app, const char *title, const char **items
         ui_draw_header(gc, t, title);
         for (int i = 0; i < visible && top + i < count; ++i) {
             int row = top + i;
-            int y = 30 + i * 21;
-            int color = row == sel ? t->highlight_fg : t->fg;
+            int y = UI_LIST_Y + i * UI_ROW_HEIGHT;
             if (items) ui_draw_row(gc, t, y, items[row], row == sel);
-            else {
-                if (row == sel) ui_fill(gc, 4, y - 2, UI_WIDTH - 8, 20, t->highlight_bg);
-                ui_draw_u16(gc, first + (size_t)row * stride, 10, y, Regular10, color);
-            }
+            else ui_draw_row_u16(gc, t, y, first + (size_t)row * stride, row == sel);
         }
         ui_draw_footer(gc, t, zero_pick >= 0 ?
                   L("0编码  上下滚动  Enter选择  Esc返回", "0 encoding  Up/Down  Enter open  Esc back", "0 encodage  Haut/Bas  Enter ouvrir  Esc retour") :
                   count > visible ? L("上下滚动  Enter选择  Esc返回", "Up/Down scroll  Enter open  Esc back", "Haut/Bas défiler  Enter ouvrir  Esc retour") :
                   TXT_FOOTER_LIST);
-        gui_gc_finish(gc);
+        ui_gc_finish(gc);
         gui_gc_blit_to_screen(gc);
         key = wait_key(); wait_release();
         if (key >= 21 && key <= 29) {
@@ -226,67 +237,19 @@ int choose_u16_list(Gc gc, AppState *app, const char *title, const uint16_t *fir
 
 int request_u16_input(const char *title, const char *message, const uint16_t *initial,
                              uint16_t *out, size_t capacity) {
-    String request_value;
-    String s_title;
-    String s_msg;
-    String request_struct[2];
-    uint16_t title_u16[64];
-    uint16_t msg_u16[96];
-    static const uint16_t empty[1] = {0};
-    int accepted = 0;
-    int no_error;
-    if (!capacity) return 0;
-    out[0] = 0;
-    request_value = string_new();
-    s_title = string_new();
-    s_msg = string_new();
-    request_struct[0] = s_msg;
-    request_struct[1] = request_value;
-    ui_utf8_to_u16(title, title_u16, (int)(sizeof(title_u16) / sizeof(title_u16[0])));
-    ui_utf8_to_u16(message, msg_u16, (int)(sizeof(msg_u16) / sizeof(msg_u16[0])));
-    string_set_utf16(s_title, (const char *)title_u16);
-    string_set_utf16(s_msg, (const char *)msg_u16);
-    string_set_utf16(request_value, (const char *)(initial ? initial : empty));
-    no_error = _show_msgUserInput(0, request_struct, s_title->str, s_msg->str);
-    wait_release();
-    if (no_error && request_value->len > 0 && request_value->str) {
-        const uint16_t *source = (const uint16_t *)request_value->str;
-        size_t length = 0;
-        while (length < capacity && source[length]) ++length;
-        if (length > 0 && length < capacity) {
-            memcpy(out, source, length * sizeof(*out));
-            out[length] = 0;
-            accepted = 1;
-        }
-    }
-    string_free(s_title);
-    string_free(s_msg);
-    string_free(request_value);
-    return accepted;
+    return ui_input_u16(title, message, initial, out, capacity) && out[0];
 }
 
 void about_page(Gc gc, AppState *app) {
-    const UiTheme *t = &ui_themes[app->theme];
-    char line[96];
-    for (;;) {
-        int key;
-        gui_gc_begin(gc);
-        ui_draw_header(gc, t, L("关于 nTexts", "About nTexts", "À propos de nTexts"));
-        ui_draw_text(gc, L("nTexts阅读器", "nTexts Text Reader", "nTexts Lecteur de textes"), 10, 42, Regular10, t->fg);
-        snprintf(line, sizeof(line), L("版本: %s", "Version: %s", "Version : %s"), NKITS_STAGE " " NKITS_VERSION);
-        ui_draw_text(gc, line, 10, 68, Regular10, t->fg);
-        snprintf(line, sizeof(line), L("提交: %.12s", "Commit: %.12s", "Révision : %.12s"), NKITS_COMMIT);
-        ui_draw_text(gc, line, 10, 92, Regular9, t->fg);
-        ui_draw_text(gc, L("作者: Ziyang-Bai", "Author: Ziyang-Bai", "Auteur : Ziyang-Bai"), 10, 118, Regular10, t->fg);
-        ui_draw_text(gc, "Copyright (c) 2026 Ziyang-Bai", 10, 146, Regular9, t->fg);
-        ui_draw_text(gc, L("许可证: GNU GPL v3.0", "License: GNU GPL v3.0", "Licence : GNU GPL v3.0"), 10, 166, Regular9, t->fg);
-        ui_draw_footer(gc, t, TXT_ESC_OR_ENTER_BACK);
-        gui_gc_finish(gc);
-        gui_gc_blit_to_screen(gc);
-        key = wait_key();
-        wait_release();
-        if (key == 5 || key == 6) return;
-    }
+    char text[512];
+    const char *stage = !strcmp(NKITS_STAGE, "Alpha Testing") ?
+        L("Alpha 测试版", NKITS_STAGE, "Version de test alpha") : NKITS_STAGE;
+    snprintf(text, sizeof(text),
+             L("nTexts阅读器\n版本: %s %s\n提交: %.12s\n作者: Ziyang-Bai\nCopyright (c) 2026 Ziyang-Bai\n许可证: GNU GPL v3.0",
+               "nTexts Text Reader\nVersion: %s %s\nCommit: %.12s\nAuthor: Ziyang-Bai\nCopyright (c) 2026 Ziyang-Bai\nLicense: GNU GPL v3.0",
+               "nTexts Lecteur de textes\nVersion : %s %s\nRévision : %.12s\nAuteur : Ziyang-Bai\nCopyright (c) 2026 Ziyang-Bai\nLicence : GNU GPL v3.0"),
+             stage, NKITS_VERSION, NKITS_COMMIT);
+    app_message(gc, app, L("关于 nTexts", "About nTexts", "À propos de nTexts"), text);
 }
 
 void usage_page(Gc gc, AppState *app) {
@@ -379,21 +342,28 @@ void usage_page(Gc gc, AppState *app) {
          "Réactiver réinitialise ; H reste disponible"}
     };
     const char *(*pages)[8] = app_locale == 2 ? fr_pages : app_locale == 1 ? en_pages : zh_pages;
-    int page = 0;
+    char text[1024];
+    int page = 0, drawn_page = -1;
+    unsigned top = 0;
     for (;;) {
         int key;
-        gui_gc_begin(gc);
-        ui_draw_header(gc, t, pages[page][0]);
-        for (int i = 1; i < 8 && pages[page][i]; ++i)
-            ui_draw_text(gc, pages[page][i], 10, 20 + i * 23, Regular9, t->fg);
-        ui_draw_footer(gc, t, L("左右切换  Enter/Esc返回", "Left/Right pages  Enter/Esc back", "Gauche/Droite pages  Enter/Esc retour"));
-        gui_gc_finish(gc);
+        if (drawn_page != page) {
+            size_t length = 0;
+            for (int i = 1; i < 8 && pages[page][i]; ++i)
+                length += (size_t)snprintf(text + length, sizeof(text) - length, "%s\n", pages[page][i]);
+            drawn_page = page;
+        }
+        unsigned limit = draw_page(gc, t, pages[page][0], text, Regular9, top);
+        ui_draw_footer(gc, t, L("左右换页 上下滚动 Enter/Esc返回", "L/R pages Up/Down scroll Enter/Esc back", "G/D pages Haut/Bas défiler Enter/Esc retour"));
+        ui_gc_finish(gc);
         gui_gc_blit_to_screen(gc);
         key = wait_key();
         wait_release();
         if (key == 5 || key == 6) return;
-        if (key == 3 && page > 0) --page;
-        if (key == 4 && page < 3) ++page;
+        if (key == 3 && page > 0) { --page; top = 0; }
+        if (key == 4 && page < 3) { ++page; top = 0; }
+        if (key == 1 && top) --top;
+        if (key == 2 && top < limit) ++top;
     }
 }
 
@@ -404,6 +374,9 @@ int shortcut_hints(Gc gc, AppState *app, const char *data_dir,
     const UiTheme *t = &ui_themes[app->theme];
     const char *title;
     const char *lines[6];
+    char text[1024];
+    size_t length = 0;
+    unsigned top = 0;
     if (!manual && (app->shortcut_hints_disabled || (shortcut_hints_seen & context))) return 0;
     shortcut_hints_seen |= context;
     if (context == SHORTCUT_HOME) {
@@ -441,22 +414,23 @@ int shortcut_hints(Gc gc, AppState *app, const char *data_dir,
     }
     app_log("hints", "show context=%lu manual=%d search=%d",
             (unsigned long)context, manual, search_active);
-    gui_gc_begin(gc);
-    ui_draw_header(gc, t, title);
     for (int i = 0; i < 6; ++i)
-        ui_draw_text(gc, lines[i], 10, 36 + i * 20, Regular9, t->fg);
-    gui_gc_setColorRGB(gc, (t->muted >> 16) & 255, (t->muted >> 8) & 255, t->muted & 255);
-    gui_gc_drawLine(gc, 8, 155, UI_WIDTH - 8, 155);
-    ui_draw_text(gc, TXT_HINTS_CLOSE_ONCE, 10, 164, Regular9, t->fg);
-    ui_draw_text(gc, TXT_HINTS_DISABLE, 10, 182, Regular9, t->fg);
-    ui_draw_text(gc, TXT_HINTS_REOPEN, 10, 204, Regular9, t->muted);
-    ui_draw_text(gc, TXT_HINTS_RESTORE, 10, 222, Regular9, t->muted);
-    gui_gc_finish(gc);
-    gui_gc_blit_to_screen(gc);
+        length += (size_t)snprintf(text + length, sizeof(text) - length, "%s\n", lines[i]);
+    snprintf(text + length, sizeof(text) - length, "\n%s\n%s\n%s\n%s",
+             TXT_HINTS_CLOSE_ONCE, TXT_HINTS_DISABLE, TXT_HINTS_REOPEN, TXT_HINTS_RESTORE);
     for (;;) {
-        int key = wait_key();
+        int key;
+        unsigned limit = draw_page(gc, t, title, text, Regular9, top);
+        ui_draw_footer(gc, t, L("上下滚动 Enter/Esc关闭 0关闭自动提示",
+                       "Up/Down scroll Enter/Esc close 0 auto off",
+                       "Haut/Bas défiler Enter/Esc fermer 0 sans auto"));
+        ui_gc_finish(gc);
+        gui_gc_blit_to_screen(gc);
+        key = wait_key();
         wait_release();
         if (key == 5 || key == 6) return 1;
+        if ((key == 1 || key == 3) && top) --top;
+        if ((key == 2 || key == 4) && top < limit) ++top;
         if (key == 12) {
             uint32_t old_disabled = app->shortcut_hints_disabled;
             app->shortcut_hints_disabled = 1;

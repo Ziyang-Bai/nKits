@@ -4,6 +4,7 @@
 #include "app_strings.h"
 #include "interface.h"
 #include "text_engine.h"
+#include "../common/ui.h"
 #include <dirent.h>
 #include <errno.h>
 #include <libndls.h>
@@ -117,11 +118,12 @@ void draw_home(Gc gc, AppState *app, int sel, int top) {
                               (unsigned long)app->recent_count, sel, app->theme);
     gui_gc_begin(gc);
     ui_draw_header(gc, t, L("nTexts阅读器", "nTexts Text Reader", "nTexts Lecteur de textes"));
-    ui_draw_text(gc, recent_count ? L("最近阅读", "Recent books", "Lectures récentes") : L("暂无最近阅读", "No recent books", "Aucune lecture récente"), 8, 30, Bold10,
-              recent_count ? t->fg : t->muted);
+    ui_draw_row_text(gc, recent_count ? L("最近阅读", "Recent books", "Lectures récentes") :
+                     L("暂无最近阅读", "No recent books", "Aucune lecture récente"),
+                     8, UI_LIST_Y, UI_WIDTH - 16, Bold10, recent_count ? t->fg : t->muted);
     for (int i = 0; i < HOME_VISIBLE_ROWS && top + i < total; ++i) {
         int row = top + i;
-        int y = 52 + i * 20;
+        int y = UI_LIST_Y + UI_ROW_HEIGHT + i * UI_ROW_HEIGHT;
         if (row < recent_count) {
             unsigned long percent = app->recents[row].file_size ?
                 (unsigned long)(((uint64_t)app->recents[row].offset * 100u) /
@@ -135,7 +137,7 @@ void draw_home(Gc gc, AppState *app, int sel, int top) {
         ui_draw_row(gc, t, y, line, row == sel);
     }
     ui_draw_footer(gc, t, TXT_FOOTER_HOME);
-    gui_gc_finish(gc);
+    ui_gc_finish(gc);
     gui_gc_blit_to_screen(gc);
     if (!logged_once) {
         app_log("home", "draw ok");
@@ -169,27 +171,24 @@ int browse_files(Gc gc, AppState *app, const char *data_dir, char *out, size_t o
             reload = 0;
         }
         gui_gc_begin(gc);
-        ui_draw_header(gc, t, strcmp(cwd, documents) ? base_name(cwd) : "Documents");
+        ui_draw_header(gc, t, strcmp(cwd, documents) ? base_name(cwd) : L("文档", "Documents", "Documents"));
         if (filter[0]) {
             char label[48];
-            uint16_t preview[18];
-            snprintf(label, sizeof(label), "%s (%d):", L("筛选", "Filter", "Filtre"), file_count);
-            ui_draw_text(gc, label, 8, 23, Regular9, t->muted);
-            copy_u16(preview, (int)(sizeof(preview) / sizeof(preview[0])), filter);
-            ui_draw_u16(gc, preview, 100, 23, Regular9, t->fg);
+            uint16_t preview[UI_LINE_UNITS];
+            int length;
+            snprintf(label, sizeof(label), "%s (%d): ", L("筛选", "Filter", "Filtre"), file_count);
+            length = ui_utf8_to_u16(label, preview, UI_LINE_UNITS);
+            copy_u16(preview + length, UI_LINE_UNITS - length, filter);
+            ui_draw_row_u16(gc, t, UI_LIST_Y, preview, false);
         }
         for (int i = 0; i < visible && top + i < count; ++i) {
-            char label[150];
-            int y = (filter[0] ? 42 : 30) + i * 21;
-            snprintf(label, sizeof(label), "%s%s",
-                     items[top + i].is_dir ? L("[目录] ", "[Folder] ", "[Dossier] ") : "", items[top + i].name);
-            ui_draw_row(gc, t, y, label, top + i == sel);
+            int y = UI_LIST_Y + (filter[0] ? UI_ROW_HEIGHT : 0) + i * UI_ROW_HEIGHT;
+            ui_draw_file_row(gc, t, y, items[top + i].name, items[top + i].is_dir, top + i == sel);
         }
-        ui_draw_text(gc, filter[0] ?
+        ui_draw_footer(gc, t, filter[0] ?
                   L("F筛选 0清除 H提示 Esc上级/返回", "F filter 0 clear H:tips Esc up/back",
-                    "F filtrer 0 effacer H:aide Esc retour") : TXT_FOOTER_BROWSER,
-                  8, UI_FOOTER_Y, Regular9, t->muted);
-        gui_gc_finish(gc);
+                    "F filtrer 0 effacer H:aide Esc retour") : TXT_FOOTER_BROWSER);
+        ui_gc_finish(gc);
         gui_gc_blit_to_screen(gc);
         if (shortcut_hints(gc, app, data_dir, SHORTCUT_BROWSER, 0, 0)) continue;
         key = wait_key();

@@ -1,4 +1,5 @@
 #include "editor.h"
+#include "encoding.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -121,17 +122,14 @@ void editor_init(Editor *editor, TextBuffer *buffer) {
     editor->buffer = buffer;
     editor->cursor_offset = 0;
     editor->top_offset = 0;
-    editor->left_column = 0;
     editor->preferred_column = 0;
     editor->visible_rows = NEDIT_VISIBLE_ROWS;
-    editor->visible_columns = NEDIT_VISIBLE_COLUMNS;
 }
 
 void editor_ensure_visible(Editor *editor) {
     size_t current_start = editor_line_start(editor, editor->cursor_offset);
     size_t visible_start = editor->top_offset;
     size_t row;
-    size_t column = editor_column(editor);
     bool visible = false;
 
     if (current_start < editor->top_offset) {
@@ -153,11 +151,6 @@ void editor_ensure_visible(Editor *editor) {
                 editor->top_offset = previous;
             }
         }
-    }
-    if (column < editor->left_column) {
-        editor->left_column = column;
-    } else if (column >= editor->left_column + editor->visible_columns) {
-        editor->left_column = column - editor->visible_columns + 1;
     }
 }
 
@@ -250,25 +243,7 @@ bool editor_insert_character(Editor *editor, uint32_t value) {
     size_t length;
     if (value < 0x20 || (value >= 0x7f && value <= 0x9f) ||
         (value >= 0xd800 && value <= 0xdfff) || value > 0x10ffff) return false;
-    if (value < 0x80) {
-        bytes[0] = (uint8_t)value;
-        length = 1;
-    } else if (value < 0x800) {
-        bytes[0] = (uint8_t)(0xc0 | (value >> 6));
-        bytes[1] = (uint8_t)(0x80 | (value & 0x3f));
-        length = 2;
-    } else if (value < 0x10000) {
-        bytes[0] = (uint8_t)(0xe0 | (value >> 12));
-        bytes[1] = (uint8_t)(0x80 | ((value >> 6) & 0x3f));
-        bytes[2] = (uint8_t)(0x80 | (value & 0x3f));
-        length = 3;
-    } else {
-        bytes[0] = (uint8_t)(0xf0 | (value >> 18));
-        bytes[1] = (uint8_t)(0x80 | ((value >> 12) & 0x3f));
-        bytes[2] = (uint8_t)(0x80 | ((value >> 6) & 0x3f));
-        bytes[3] = (uint8_t)(0x80 | (value & 0x3f));
-        length = 4;
-    }
+    length = text_encoding_encode(TEXT_ENCODING_UTF8, value, bytes);
     if (!text_buffer_insert_span(editor->buffer, editor->cursor_offset, bytes, length)) return false;
     editor->cursor_offset += length;
     editor->preferred_column = editor_column(editor);

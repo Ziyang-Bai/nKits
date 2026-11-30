@@ -1,5 +1,6 @@
 #include "platform.h"
 #include "resident.h"
+#include "common/ui.h"
 
 #include <string.h>
 
@@ -47,7 +48,7 @@ bool theme_platform_open(ThemePlatform *platform, Theme *theme, const char **err
     uint32_t marker = *(volatile uint32_t *)0x10000020u;
     bool cx2 = marker == 0x10429ec0u || marker == 0x1042aee0u;
     const uint16_t *names = NULL;
-    *error = "Unsupported OS theme table";
+    *error = ui_text("Unsupported OS theme table", "不支持此系统的主题表。", "Table de thème système non prise en charge.");
     if (hwtype() != 1 || is_cm || nl_ndless_rev() < 2022 ||
         (marker != 0x103b18e0u && marker != 0x103b1f80u && !cx2) ||
         (bool)is_cx2 != cx2) return false;
@@ -186,7 +187,7 @@ static bool menu_find(ThemePlatform *platform, void (*callback)(void *, unsigned
 
 bool theme_platform_menu(ThemePlatform *platform, bool enabled,
                          void (*callback)(void *, unsigned, unsigned), const char **error) {
-    *error = "OS Settings menu changed; no hook installed";
+    *error = ui_text("OS Settings menu changed; no hook installed", "系统设置菜单已变更，未安装钩子。", "Menu Réglages modifié ; aucun crochet installé.");
     if (enabled == platform->menu_enabled) { *error = NULL; return true; }
     if (!platform->menu_slot && enabled && !menu_find(platform, callback)) return false;
     if (!platform->menu_slot) { *error = NULL; return true; }

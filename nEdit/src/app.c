@@ -1,6 +1,9 @@
 #include "app.h"
 
 #include "input.h"
+#include "settings.h"
+#include "ime.h"
+#include "../../common/error.h"
 
 #include <libndls.h>
 
@@ -8,6 +11,48 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+
+#define L(en, zh) ui_text(en, zh, en)
+
+static const char *buffer_error(const TextBuffer *buffer) {
+    static const ErrorText messages[] = {
+        {"text offset is outside buffer", "文本偏移超出缓冲区范围"},
+        {"text buffer size overflow", "文本缓冲区大小溢出"},
+        {"not enough memory to grow text", "扩展文本的内存不足"},
+        {"file read failed", "读取文件失败"},
+        {"unknown text encoding", "未知文本编码"},
+        {"cannot determine supported file size", "无法获取受支持的文件大小"},
+        {"not enough memory to open file", "打开文件的内存不足"},
+        {"file close failed: ", "关闭文件失败："},
+        {"choose an output encoding", "请选择输出编码"},
+        {"delete range is outside text", "删除范围超出文本"},
+        {"backup already exists: ", "备份已存在："},
+        {"temporary file write failed: ", "写入临时文件失败："},
+        {"temporary file flush/close failed: ", "临时文件刷新或关闭失败："},
+    };
+    static const ErrorText operations[] = {
+        {"backup ", "备份："},
+        {"install ", "安装新文件："},
+        {"restore ", "恢复原文件："},
+    };
+    static char text[3 * NEDIT_ERROR_MAX];
+    const char *error = text_buffer_error(buffer);
+    if (ui_language() != UI_CHINESE) return error;
+    {
+        char encoding[24];
+        unsigned long position;
+        if (sscanf(error, "invalid %23s sequence at byte %lu", encoding, &position) == 2) {
+            snprintf(text, sizeof(text), "%s 编码序列无效，字节位置 %lu", encoding, position);
+            return text;
+        }
+        if (sscanf(error, "U+%lx cannot be saved as %23s", &position, encoding) == 2) {
+            snprintf(text, sizeof(text), "U+%04lX 无法保存为 %s", position, encoding);
+            return text;
+        }
+    }
+    return error_translate(error, messages, sizeof(messages) / sizeof(messages[0]),
+                           operations, sizeof(operations) / sizeof(operations[0]), text, sizeof(text));
+}
 
 static void set_status(App *app, const char *format, ...) {
     va_list args;
@@ -18,15 +63,15 @@ static void set_status(App *app, const char *format, ...) {
 
 static bool save_file(App *app) {
     if (!text_buffer_modified(&app->buffer)) {
-        set_status(app, "No changes");
+        set_status(app, L("No changes", "没有更改"));
         return true;
     }
     if (!text_buffer_save(&app->buffer)) {
-        ui_message("Save failed", text_buffer_error(&app->buffer));
-        set_status(app, "Save failed");
+        ui_message(L("Save failed", "保存失败"), buffer_error(&app->buffer));
+        set_status(app, L("Save failed", "保存失败"));
         return false;
     }
-    set_status(app, "Saved");
+    set_status(app, L("Saved", "已保存"));
     return true;
 }
 
@@ -44,11 +89,11 @@ static bool open_file(App *app, const char *path, bool check_dirty) {
     if (check_dirty && !resolve_dirty(app)) return false;
     candidate = (TextBuffer *)malloc(sizeof(*candidate));
     if (!candidate) {
-        ui_message("Open failed", "Not enough memory for text buffer");
+        ui_message(L("Open failed", "打开失败"), L("Not enough memory for text buffer", "文本缓冲区内存不足"));
         return false;
     }
     if (!text_buffer_open(candidate, path)) {
-        ui_message("Open failed", text_buffer_error(candidate));
+        ui_message(L("Open failed", "打开失败"), buffer_error(candidate));
         free(candidate);
         return false;
     }
@@ -57,7 +102,8 @@ static bool open_file(App *app, const char *path, bool check_dirty) {
     free(candidate);
     app->file_open = true;
     editor_init(&app->editor, &app->buffer);
-    set_status(app, "Opened %.70s", path);
+    app->pinyin_active = settings_pinyin_first() && ime_available(settings_directory());
+    set_status(app, L("Opened %.70s", "已打开 %.70s"), path);
     return true;
 }
 
@@ -67,11 +113,11 @@ static bool create_file(App *app, const char *path, bool check_dirty) {
     if (check_dirty && !resolve_dirty(app)) return false;
     candidate = (TextBuffer *)malloc(sizeof(*candidate));
     if (!candidate) {
-        ui_message("Create failed", "Not enough memory for text buffer");
+        ui_message(L("Create failed", "创建失败"), L("Not enough memory for text buffer", "文本缓冲区内存不足"));
         return false;
     }
     if (!text_buffer_create(candidate, path)) {
-        ui_message("Create failed", text_buffer_error(candidate));
+        ui_message(L("Create failed", "创建失败"), buffer_error(candidate));
         free(candidate);
         return false;
     }
@@ -80,7 +126,8 @@ static bool create_file(App *app, const char *path, bool check_dirty) {
     free(candidate);
     app->file_open = true;
     editor_init(&app->editor, &app->buffer);
-    set_status(app, "Created %.69s", path);
+    app->pinyin_active = settings_pinyin_first() && ime_available(settings_directory());
+    set_status(app, L("Created %.69s", "已创建 %.69s"), path);
     return true;
 }
 
@@ -97,13 +144,13 @@ static void prompt_open(App *app) {
 
 static bool prompt_save_as(App *app) {
     bool saved = false;
-    char *path = ui_prompt("nEdit - Save As", "Destination path", text_buffer_path(&app->buffer));
+    char *path = ui_prompt(L("nEdit - Save As", "nEdit - 另存为"), L("Destination path", "目标路径"), text_buffer_path(&app->buffer));
     if (!path) return false;
     if (!text_buffer_save_as(&app->buffer, path)) {
-        ui_message("Save As failed", text_buffer_error(&app->buffer));
-        set_status(app, "Save As failed");
+        ui_message(L("Save As failed", "另存失败"), buffer_error(&app->buffer));
+        set_status(app, L("Save As failed", "另存失败"));
     } else {
-        set_status(app, "Saved as %.65s", path);
+        set_status(app, L("Saved as %.65s", "已另存为 %.65s"), path);
         saved = true;
     }
     free(path);
@@ -114,13 +161,13 @@ static void prompt_goto(App *app) {
     char initial[24];
     char *line;
     snprintf(initial, sizeof(initial), "%lu", (unsigned long)editor_line_number(&app->editor));
-    line = ui_prompt("nEdit - Go To", "Line number", initial);
+    line = ui_prompt(L("nEdit - Go To", "nEdit - 跳转"), L("Line number", "行号"), initial);
     if (!line) return;
     if (!editor_go_to_line(&app->editor, line)) {
-        ui_message("Invalid line", "Line is malformed or outside the file");
-        set_status(app, "Go To rejected");
+        ui_message(L("Invalid line", "行号无效"), L("Line is malformed or outside the file", "行号格式错误或超出文件范围"));
+        set_status(app, L("Go To rejected", "跳转失败"));
     } else {
-        set_status(app, "Moved to line %lu", (unsigned long)editor_line_number(&app->editor));
+        set_status(app, L("Moved to line %lu", "已跳至第 %lu 行"), (unsigned long)editor_line_number(&app->editor));
     }
     free(line);
 }
@@ -129,7 +176,7 @@ static void prompt_new(App *app) {
     char suggested[NEDIT_PATH_MAX];
     char *path;
     snprintf(suggested, sizeof(suggested), "%s/new.txt", get_documents_dir());
-    path = ui_prompt("nEdit - New File", "New file path", suggested);
+    path = ui_prompt(L("nEdit - New File", "nEdit - 新建文件"), L("New file path", "新文件路径"), suggested);
     if (!path) return;
     create_file(app, path, true);
     free(path);
@@ -140,13 +187,13 @@ static void reload_file(App *app) {
     if (!resolve_dirty(app)) return;
     strncpy(path, text_buffer_path(&app->buffer), sizeof(path) - 1);
     path[sizeof(path) - 1] = '\0';
-    if (open_file(app, path, false)) set_status(app, "Reloaded");
+    if (open_file(app, path, false)) set_status(app, L("Reloaded", "已重新载入"));
 }
 
 static void edit_result(App *app, bool ok) {
     if (ok) app->status[0] = '\0';
     else if (text_buffer_error(&app->buffer)[0])
-        set_status(app, "%s", text_buffer_error(&app->buffer));
+        set_status(app, "%s", buffer_error(&app->buffer));
 }
 
 static void close_file(App *app) {
@@ -154,6 +201,30 @@ static void close_file(App *app) {
     app->file_open = false;
     memset(&app->editor, 0, sizeof(app->editor));
     app->status[0] = '\0';
+}
+
+static void choose_encoding(App *app, bool reopen) {
+    TextEncoding encoding = text_buffer_encoding(&app->buffer);
+    if (!settings_choose_encoding(&encoding, reopen)) return;
+    if (reopen) {
+        if (!resolve_dirty(app)) return;
+        if (!text_buffer_reload_encoding(&app->buffer, encoding)) {
+            ui_message(L("Reopen failed", "重新打开失败"), buffer_error(&app->buffer));
+            return;
+        }
+        editor_init(&app->editor, &app->buffer);
+        app->ui.left_x = 0;
+    } else {
+        if (!text_buffer_set_encoding(&app->buffer, encoding)) {
+            ui_message(L("Encoding failed", "编码失败"), buffer_error(&app->buffer));
+            return;
+        }
+        if (!text_buffer_save(&app->buffer)) {
+            ui_message(L("Save failed", "保存失败"), buffer_error(&app->buffer));
+            return;
+        }
+    }
+    set_status(app, "%s: %s", reopen ? L("Reopened", "已重新打开") : L("Saved", "已保存"), text_encoding_name(encoding));
 }
 
 static void handle_event(App *app, InputEvent event) {
@@ -177,16 +248,23 @@ static void handle_event(App *app, InputEvent event) {
             if (prompt_save_as(app)) close_file(app);
             break;
         case INPUT_RELOAD: reload_file(app); break;
+        case INPUT_IME_NEXT:
+            app->pinyin_active = !app->pinyin_active && ime_available(settings_directory());
+            set_status(app, L("Input: %s", "输入法：%s"), app->pinyin_active ? L("Pinyin", "拼音") : L("English", "英文"));
+            break;
+        case INPUT_SETTINGS: settings_show(); break;
+        case INPUT_REOPEN_ENCODING: choose_encoding(app, true); break;
+        case INPUT_SAVE_ENCODING: choose_encoding(app, false); break;
         case INPUT_GOTO: prompt_goto(app); break;
         case INPUT_NEWLINE: edit_result(app, editor_insert_newline(&app->editor)); break;
         case INPUT_TAB: edit_result(app, editor_insert_tab(&app->editor)); break;
         case INPUT_CAPS_LOCK:
             app->caps_lock = event.character != 0;
-            set_status(app, "CAPS LOCK %s", app->caps_lock ? "ON" : "OFF");
+            set_status(app, L("CAPS LOCK %s", "大写锁定：%s"), app->caps_lock ? L("ON", "开") : L("OFF", "关"));
             break;
         case INPUT_STICKY_KEYS:
             app->sticky_keys = event.character != 0;
-            set_status(app, "STICKY KEYS %s", app->sticky_keys ? "ON" : "OFF");
+            set_status(app, L("STICKY KEYS %s", "粘滞键：%s"), app->sticky_keys ? L("ON", "开") : L("OFF", "关"));
             break;
         case INPUT_BACKSPACE: edit_result(app, editor_backspace(&app->editor)); break;
         case INPUT_DELETE: edit_result(app, editor_delete(&app->editor)); break;
@@ -206,6 +284,41 @@ static void handle_event(App *app, InputEvent event) {
         case INPUT_CHARACTER: edit_result(app, editor_insert_character(&app->editor, event.character)); break;
         case INPUT_NONE: break;
     }
+}
+
+static InputEvent ime_read(void *context) {
+    InputEvent event;
+    (void)context;
+    input_wait();
+    event = input_read();
+    wait_no_key_pressed();
+    return event;
+}
+
+static bool ime_commit(void *context, const char *text, size_t length) {
+    App *app = context;
+    bool ok = text_buffer_insert_span(&app->buffer, app->editor.cursor_offset,
+                                      (const uint8_t *)text, length);
+    if (ok) {
+        app->editor.cursor_offset += length;
+        app->editor.preferred_column = editor_column(&app->editor);
+        editor_ensure_visible(&app->editor);
+    }
+    edit_result(app, ok);
+    return ok;
+}
+
+static bool ime_forward(void *context, InputEvent event) {
+    App *app = context;
+    handle_event(app, event);
+    return app->file_open && !app->quit && app->pinyin_active;
+}
+
+static void ime_draw(void *context, const ImeView *view) {
+    App *app = context;
+    app->ui.composition = view;
+    ui_draw(&app->ui, &app->editor, app->status, app->caps_lock, app->sticky_keys);
+    app->ui.composition = NULL;
 }
 
 bool app_init(App *app, const char *initial_path) {
@@ -228,6 +341,17 @@ void app_run(App *app) {
                 else open_file(app, path, false);
                 free(path);
             }
+            continue;
+        }
+        if (app->pinyin_active) {
+            ImeHost host = {NEDIT_IME_ABI, sizeof(host), app,
+                            ime_read, ime_commit, ime_forward, ime_draw};
+            int result = ime_run(settings_directory(), &host);
+            app->pinyin_active = false;
+            if (result < 0) {
+                ui_message(L("Pinyin", "拼音"), L("Could not load nedit-pinyin.tns. Install a matching module beside nEdit.", "无法加载 nedit-pinyin.tns。请将匹配的模块放在 nEdit 同目录。"));
+                set_status(app, L("Input: English", "输入法：英文"));
+            } else if (result == 1) set_status(app, L("Input: English", "输入法：英文"));
             continue;
         }
         ui_draw(&app->ui, &app->editor, app->status,

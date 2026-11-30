@@ -5,6 +5,8 @@
 #include <stddef.h>
 #include <stdint.h>
 
+#include "encoding.h"
+
 #define NEDIT_PATH_MAX 512u
 #define NEDIT_ERROR_MAX 160u
 #define NEDIT_INITIAL_GAP 1024u
@@ -17,12 +19,18 @@ typedef struct {
     bool modified;
     char path[NEDIT_PATH_MAX];
     char error[NEDIT_ERROR_MAX];
+    TextEncoding encoding;
+    bool encoding_bom;
 } TextBuffer;
 
 bool text_buffer_open(TextBuffer *buffer, const char *path);
 bool text_buffer_create(TextBuffer *buffer, const char *path);
 void text_buffer_close(TextBuffer *buffer);
 bool text_buffer_reload(TextBuffer *buffer);
+bool text_buffer_open_encoding(TextBuffer *buffer, const char *path, TextEncoding encoding);
+bool text_buffer_reload_encoding(TextBuffer *buffer, TextEncoding encoding);
+bool text_buffer_set_encoding(TextBuffer *buffer, TextEncoding encoding);
+TextEncoding text_buffer_encoding(const TextBuffer *buffer);
 
 size_t text_buffer_size(const TextBuffer *buffer);
 bool text_buffer_get(const TextBuffer *buffer, size_t offset, uint8_t *value);

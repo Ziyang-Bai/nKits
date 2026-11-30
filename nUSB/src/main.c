@@ -51,7 +51,7 @@ int main(void) {
     app = error ? NULL : malloc(sizeof(*app));
     if (!error && !app) error = "Out of memory";
     if (error) {
-        ui_error(&ui, error);
+        ui_draw_error(&ui, error);
         while (input_read().action != INPUT_BACK) msleep(10);
         result = 1;
     } else {

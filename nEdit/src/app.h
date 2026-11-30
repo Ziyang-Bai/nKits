@@ -17,6 +17,7 @@ typedef struct {
     bool quit;
     bool caps_lock;
     bool sticky_keys;
+    bool pinyin_active;
     char status[NEDIT_STATUS_MAX];
 } App;
 

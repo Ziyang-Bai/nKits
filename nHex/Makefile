@@ -12,11 +12,15 @@ HOST_CC ?= cc
 
 TARGET := nhex
 SOURCES := src/main.c src/app.c src/editor.c src/file_buffer.c src/input.c src/ui.c
-OBJECTS := $(SOURCES:.c=.o) build/common_draw.o
+COMMON_OBJECTS := build/common_draw.o build/common_ui.o build/common_association.o \
+	build/common_browser.o build/common_error.o
+OBJECTS := $(SOURCES:.c=.o) $(COMMON_OBJECTS)
+LEGACY_OBJECTS := $(patsubst src/%.c,build/legacy/%.o,$(filter-out src/ui.c,$(SOURCES)) src/ui_legacy.c) \
+	$(COMMON_OBJECTS)
 CPPFLAGS := -DNKITS_VERSION='"$(VERSION)"' -DNKITS_COMMIT='"$(COMMIT)"' \
 	-DNKITS_STAGE='"$(STAGE)"'
 
-CFLAGS := -std=gnu99 -Wall -Wextra -marm -ffunction-sections -fdata-sections -Isrc -I..
+CFLAGS := -std=gnu99 -Wall -Wextra -marm -ffunction-sections -fdata-sections -MMD -MP -Isrc -I..
 LDFLAGS := -Wl,--gc-sections
 ZEHNFLAGS := --name "nHex" --240x320-support true --uses-lcd-blit true
 
@@ -28,15 +32,18 @@ endif
 
 .PHONY: all clean host-test FORCE
 
-all: $(TARGET).tns
-src/ui.o: ../version.h ../common/draw.h FORCE
-$(SOURCES:.c=.o): $(wildcard src/*.h)
-
+all: $(TARGET).tns $(TARGET)-legacy.tns
+src/ui.o build/legacy/ui_legacy.o: FORCE
+$(OBJECTS) $(LEGACY_OBJECTS): Makefile
 
 src/%.o: src/%.c
 	$(GCC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-build/common_draw.o: ../common/draw.c ../common/draw.h
+build/legacy/%.o: src/%.c
+	mkdir -p build/legacy
+	$(GCC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+build/common_%.o: ../common/%.c
 	mkdir -p build
 	$(GCC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
@@ -45,6 +52,14 @@ $(TARGET).elf: $(OBJECTS)
 
 $(TARGET).tns: $(TARGET).elf
 	$(GENZEHN) --input $< --output $@.zehn $(ZEHNFLAGS)
+	$(MAKE_PRG) $@.zehn $@
+	rm -f $@.zehn
+
+$(TARGET)-legacy.elf: $(LEGACY_OBJECTS)
+	$(LD) $(LEGACY_OBJECTS) -o $@ $(LDFLAGS) -lnspireio
+
+$(TARGET)-legacy.tns: $(TARGET)-legacy.elf
+	$(GENZEHN) --input $< --output $@.zehn --name "nHex-Legacy" --240x320-support true --uses-lcd-blit true
 	$(MAKE_PRG) $@.zehn $@
 	rm -f $@.zehn
 
@@ -58,10 +73,19 @@ build/test_input: tests/test_input.c tests/libndls.h src/input.c src/input.h
 	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -Itests -Isrc \
 		tests/test_input.c src/input.c -o $@
 
-host-test: build/test_core build/test_input
+build/test_app: tests/test_app.c tests/libndls.h src/app.c src/editor.c src/file_buffer.c $(wildcard src/*.h) ../common/error.c ../common/error.h ../common/language.h
+	mkdir -p build
+	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -D_FILE_OFFSET_BITS=64 -Wall -Wextra -Werror -Itests -Isrc -I.. \
+		tests/test_app.c src/app.c src/editor.c src/file_buffer.c ../common/error.c -o $@
+
+host-test: build/test_core build/test_input build/test_app
 	./build/test_core
 	./build/test_input
+	./build/test_app
 
 clean:
-	rm -f $(OBJECTS) $(TARGET).elf $(TARGET).tns $(TARGET).tns.zehn
+	rm -f $(OBJECTS) $(OBJECTS:.o=.d) $(TARGET).elf $(TARGET).tns $(TARGET).tns.zehn
+	rm -f $(TARGET)-legacy.elf $(TARGET)-legacy.tns $(TARGET)-legacy.tns.zehn
 	rm -rf build
+
+-include $(sort $(OBJECTS:.o=.d) $(LEGACY_OBJECTS:.o=.d))

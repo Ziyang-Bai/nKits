@@ -1,6 +1,9 @@
 #include "app.h"
 #include "input.h"
+#include "settings.h"
+#include "ime.h"
 
+#include <errno.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
@@ -14,7 +17,7 @@
     } \
 } while (0)
 
-typedef enum { KEY, HOME, CONFIRM, PROMPT, MESSAGE } StepKind;
+typedef enum { KEY, HOME, CONFIRM, PROMPT, MESSAGE, IME, ENCODING, SETTINGS } StepKind;
 typedef struct {
     StepKind kind;
     unsigned value;
@@ -25,6 +28,8 @@ typedef struct {
 static App app;
 static const Step *steps;
 static size_t step_count, step_index;
+static bool module_installed, first_pinyin;
+static UiLanguage language;
 
 static const Step *next_step(StepKind kind) {
     const Step *step;
@@ -66,8 +71,14 @@ char *ui_prompt(const char *title, const char *label, const char *initial) {
     return copy_path(next_step(PROMPT)->path);
 }
 void ui_message(const char *title, const char *message) {
-    (void)title; (void)message;
-    next_step(MESSAGE);
+    const Step *step = next_step(MESSAGE);
+    (void)title;
+    CHECK(!step->path || (step->value ? !strcmp(message, step->path) : strstr(message, step->path) != NULL));
+}
+UiLanguage ui_language(void) { return language; }
+const char *ui_text(const char *english, const char *chinese, const char *french) {
+    (void)french;
+    return language == UI_CHINESE ? chinese : english;
 }
 InputAction ui_show_menu(Ui *ui) { (void)ui; return INPUT_NONE; }
 uint32_t ui_choose_symbol(Ui *ui) { (void)ui; return 0; }
@@ -78,7 +89,27 @@ InputEvent input_read(void) {
     const Step *step = next_step(KEY);
     InputEvent event = {(InputAction)step->value, step->character};
     CHECK(app.file_open && !app.quit);
+    CHECK(!step->path || !strcmp(app.status, step->path));
     return event;
+}
+
+const char *settings_directory(void) { return "build"; }
+bool settings_pinyin_first(void) { return first_pinyin; }
+void settings_show(void) { next_step(SETTINGS); }
+bool settings_choose_encoding(TextEncoding *encoding, bool reopen) {
+    const Step *step = next_step(ENCODING);
+    CHECK(reopen == (step->character != 0));
+    *encoding = (TextEncoding)step->value;
+    return step->value != TEXT_ENCODING_AUTO;
+}
+bool ime_available(const char *directory) { (void)directory; return module_installed; }
+int ime_run(const char *directory, ImeHost *host) {
+    const Step *step = next_step(IME);
+    ImeView view = {.preedit = ""};
+    (void)directory;
+    host->draw(host->context, &view);
+    if (step->path) CHECK(host->commit(host->context, step->path, strlen(step->path)));
+    return (int)step->value;
 }
 
 static void write_file(const char *path, const char *text) {
@@ -110,6 +141,7 @@ static void run(const Step *script, size_t count, const char *initial) {
 #define RUN(script, initial) run(script, sizeof(script) / sizeof(script[0]), initial)
 
 int main(void) {
+    char open_error[256], chinese_open_error[256];
     const Step save[] = {
         {KEY, INPUT_CHARACTER, 0x03c0, NULL}, {KEY, INPUT_SAVE, 0, NULL},
         {HOME, 0, 0, NULL}
@@ -144,13 +176,58 @@ int main(void) {
         {KEY, INPUT_EXIT, 0, NULL}, {CONFIRM, 2, 0, NULL}, {HOME, 0, 0, NULL}
     };
     const Step failed_open[] = {
-        {MESSAGE, 0, 0, NULL}, {HOME, 0, 0, INPUT_PATH},
+        {MESSAGE, 1, 0, open_error}, {HOME, 0, 0, INPUT_PATH},
         {KEY, INPUT_EXIT, 0, NULL}, {HOME, 0, 0, NULL}
     };
     const Step home_retry[] = {
         {HOME, 0, 0, "build/missing-directory/file"}, {MESSAGE, 0, 0, NULL},
         {HOME, 0, 0, INPUT_PATH}, {KEY, INPUT_EXIT, 0, NULL}, {HOME, 0, 0, NULL}
     };
+    const Step pinyin[] = {
+        {KEY, INPUT_CHARACTER, 'A', NULL}, {KEY, INPUT_IME_NEXT, 0, NULL},
+        {IME, 1, 0, "\xe4\xbd\xa0\xe5\xa5\xbd"},
+        {KEY, INPUT_CHARACTER, 'B', NULL}, {KEY, INPUT_SAVE, 0, NULL},
+        {HOME, 0, 0, NULL}
+    };
+    const Step pinyin_start[] = {
+        {IME, 1, 0, "\xe4\xb8\xad\xe6\x96\x87"}, {KEY, INPUT_SAVE, 0, NULL},
+        {HOME, 0, 0, NULL}
+    };
+    const Step module_missing[] = {
+        {KEY, INPUT_IME_NEXT, 0, NULL}, {KEY, INPUT_CHARACTER, 'C', NULL},
+        {KEY, INPUT_SAVE, 0, NULL}, {HOME, 0, 0, NULL}
+    };
+    const Step convert[] = {
+        {KEY, INPUT_SAVE_ENCODING, 0, NULL}, {ENCODING, TEXT_ENCODING_UTF16LE, 0, NULL},
+        {KEY, INPUT_EXIT, 0, NULL}, {HOME, 0, 0, NULL}
+    };
+    const Step chinese[] = {
+        {KEY, INPUT_CAPS_LOCK, 1, NULL},
+        {KEY, INPUT_GOTO, 0, "大写锁定：开"}, {PROMPT, 0, 0, "999"},
+        {MESSAGE, 0, 0, "行号格式错误或超出文件范围"},
+        {KEY, INPUT_EXIT, 0, "跳转失败"}, {HOME, 0, 0, NULL}
+    };
+    const Step chinese_save[] = {
+        {KEY, INPUT_CHARACTER, 'X', NULL}, {KEY, INPUT_SAVE, 0, NULL},
+        {MESSAGE, 1, 0, "备份已存在：" INPUT_PATH ".nedit.backup"},
+        {KEY, INPUT_EXIT, 0, "保存失败"}, {CONFIRM, 2, 0, NULL},
+        {HOME, 0, 0, NULL}
+    };
+    const Step chinese_open[] = {
+        {MESSAGE, 1, 0, chinese_open_error}, {HOME, 0, 0, INPUT_PATH},
+        {KEY, INPUT_EXIT, 0, "已打开 " INPUT_PATH}, {HOME, 0, 0, NULL}
+    };
+    const Step invalid_encoding[] = {
+        {MESSAGE, 1, 0, "UTF-16LE 编码序列无效，字节位置 0"}, {HOME, 0, 0, NULL}
+    };
+    const Step unrepresentable[] = {
+        {KEY, INPUT_CHARACTER, 0x1f600, NULL}, {KEY, INPUT_SAVE_ENCODING, 0, NULL},
+        {ENCODING, TEXT_ENCODING_GBK, 0, NULL},
+        {MESSAGE, 1, 0, "U+1F600 无法保存为 GBK"},
+        {KEY, INPUT_EXIT, 0, NULL}, {CONFIRM, 2, 0, NULL}, {HOME, 0, 0, NULL}
+    };
+    snprintf(open_error, sizeof(open_error), "cannot open file: %s", strerror(ENOENT));
+    snprintf(chinese_open_error, sizeof(chinese_open_error), "无法打开文件：%s", strerror(ENOENT));
     remove(OUTPUT_PATH);
     remove(INPUT_PATH ".nedit.backup");
     write_file(INPUT_PATH, "text");
@@ -175,9 +252,48 @@ int main(void) {
     expect_file(INPUT_PATH ".nedit.backup", "recovery");
     RUN(failed_open, "build/missing-directory/file");
     RUN(home_retry, NULL);
+    CHECK(remove(INPUT_PATH ".nedit.backup") == 0);
+    write_file(INPUT_PATH, "text");
+    module_installed = true;
+    RUN(pinyin, INPUT_PATH);
+    expect_file(INPUT_PATH, "A\xe4\xbd\xa0\xe5\xa5\xbd" "Btext");
+    first_pinyin = true;
+    write_file(INPUT_PATH, "text");
+    RUN(pinyin_start, INPUT_PATH);
+    expect_file(INPUT_PATH, "\xe4\xb8\xad\xe6\x96\x87text");
+    module_installed = false;
+    write_file(INPUT_PATH, "text");
+    RUN(module_missing, INPUT_PATH);
+    expect_file(INPUT_PATH, "Ctext");
+    RUN(convert, INPUT_PATH);
+    {
+        TextBuffer buffer;
+        CHECK(text_buffer_open(&buffer, INPUT_PATH));
+        CHECK(text_buffer_encoding(&buffer) == TEXT_ENCODING_UTF16LE);
+        CHECK(text_buffer_size(&buffer) == 5);
+        for (size_t i = 0; i < 5; ++i) {
+            uint8_t value;
+            CHECK(text_buffer_get(&buffer, i, &value) && value == (uint8_t)"Ctext"[i]);
+        }
+        text_buffer_close(&buffer);
+    }
+    language = UI_CHINESE;
+    write_file(INPUT_PATH, "text");
+    RUN(chinese, INPUT_PATH);
+    write_file(INPUT_PATH ".nedit.backup", "recovery");
+    RUN(chinese_save, INPUT_PATH);
+    expect_file(INPUT_PATH, "text");
+    expect_file(INPUT_PATH ".nedit.backup", "recovery");
+    CHECK(remove(INPUT_PATH ".nedit.backup") == 0);
+    RUN(chinese_open, "build/missing-directory/file");
+    write_file(INPUT_PATH, "\xff\xfe\x41");
+    RUN(invalid_encoding, INPUT_PATH);
+    write_file(INPUT_PATH, "text");
+    RUN(unrepresentable, INPUT_PATH);
+    expect_file(INPUT_PATH, "text");
+    language = UI_ENGLISH;
     remove(INPUT_PATH);
     remove(OUTPUT_PATH);
-    remove(INPUT_PATH ".nedit.backup");
     puts("PASS nEdit: save/home/exit, cancel/discard, failed save/open recovery");
     return 0;
 }

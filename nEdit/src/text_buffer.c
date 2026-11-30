@@ -96,16 +96,61 @@ static bool ensure_gap(TextBuffer *buffer, size_t required) {
     return true;
 }
 
-bool text_buffer_open(TextBuffer *buffer, const char *path) {
+static bool read_encoded(TextBuffer *buffer, FILE *file) {
+    uint8_t input[COPY_BLOCK_SIZE + 4];
+    size_t pending = 0;
+    size_t offset = 0;
+    for (;;) {
+        size_t count = fread(input + pending, 1, COPY_BLOCK_SIZE, file);
+        size_t length = pending + count;
+        size_t pos = 0;
+        if (ferror(file)) {
+            set_error(buffer, "file read failed");
+            return false;
+        }
+        while (pos < length) {
+            uint32_t value;
+            uint8_t utf8[4];
+            size_t written;
+            int used = text_encoding_decode(buffer->encoding, input + pos, length - pos, &value);
+            if (!used && count != 0) break;
+            if (used <= 0) {
+                set_error(buffer, "invalid %s sequence at byte %lu",
+                          text_encoding_name(buffer->encoding), (unsigned long)(offset + pos));
+                return false;
+            }
+            written = text_encoding_encode(TEXT_ENCODING_UTF8, value, utf8);
+            if (gap_size(buffer) < written && !ensure_gap(buffer, written)) return false;
+            memcpy(buffer->data + buffer->gap_start, utf8, written);
+            buffer->gap_start += written;
+            pos += (size_t)used;
+        }
+        offset += pos;
+        pending = length - pos;
+        if (pending) memmove(input, input + pos, pending);
+        if (!count) return true;
+    }
+}
+
+bool text_buffer_open_encoding(TextBuffer *buffer, const char *path, TextEncoding encoding) {
     FILE *file;
     off_t end;
     size_t size;
     size_t capacity;
+    uint8_t prefix[3];
+    size_t prefix_length;
+    size_t bom;
+    TextEncoding detected;
+    bool ok;
 
     if (!buffer) return false;
     memset(buffer, 0, sizeof(*buffer));
     if (!copy_path(buffer->path, path)) {
         set_error(buffer, "file path is empty or too long");
+        return false;
+    }
+    if ((unsigned)encoding > TEXT_ENCODING_GB18030) {
+        set_error(buffer, "unknown text encoding");
         return false;
     }
     file = fopen(path, "rb");
@@ -119,7 +164,20 @@ bool text_buffer_open(TextBuffer *buffer, const char *path) {
         fclose(file);
         return false;
     }
-    size = (size_t)end;
+    rewind(file);
+    prefix_length = fread(prefix, 1, sizeof(prefix), file);
+    detected = text_encoding_detect(prefix, prefix_length, &bom);
+    if (encoding == TEXT_ENCODING_AUTO) encoding = detected;
+    if (encoding != detected && !(encoding == TEXT_ENCODING_UTF8 &&
+                                 detected == TEXT_ENCODING_UTF8_BOM)) bom = 0;
+    buffer->encoding = encoding;
+    buffer->encoding_bom = bom != 0 || encoding == TEXT_ENCODING_UTF8_BOM;
+    if (ferror(file) || fseeko(file, (off_t)bom, SEEK_SET) != 0) {
+        set_error(buffer, "file read failed");
+        fclose(file);
+        return false;
+    }
+    size = (size_t)end - bom;
     capacity = size + NEDIT_INITIAL_GAP;
     if (capacity < 4096) capacity = 4096;
     buffer->data = (uint8_t *)malloc(capacity);
@@ -128,24 +186,29 @@ bool text_buffer_open(TextBuffer *buffer, const char *path) {
         fclose(file);
         return false;
     }
-    rewind(file);
-    if (size != 0 && fread(buffer->data, 1, size, file) != size) {
-        set_error(buffer, "file read failed");
-        fclose(file);
-        free(buffer->data);
-        buffer->data = NULL;
-        return false;
-    }
-    if (fclose(file) != 0) {
-        set_error(buffer, "file close failed: %s", strerror(errno));
-        free(buffer->data);
-        buffer->data = NULL;
-        return false;
-    }
     buffer->capacity = capacity;
-    buffer->gap_start = size;
     buffer->gap_end = capacity;
-    return true;
+    if (encoding == TEXT_ENCODING_UTF8) {
+        ok = size == 0 || fread(buffer->data, 1, size, file) == size;
+        if (!ok) set_error(buffer, "file read failed");
+        else buffer->gap_start = size;
+    } else {
+        ok = read_encoded(buffer, file);
+    }
+    if (fclose(file) != 0 && ok) {
+        set_error(buffer, "file close failed: %s", strerror(errno));
+        ok = false;
+    }
+    if (!ok) {
+        free(buffer->data);
+        buffer->data = NULL;
+        buffer->capacity = buffer->gap_start = buffer->gap_end = 0;
+    }
+    return ok;
+}
+
+bool text_buffer_open(TextBuffer *buffer, const char *path) {
+    return text_buffer_open_encoding(buffer, path, TEXT_ENCODING_AUTO);
 }
 
 bool text_buffer_create(TextBuffer *buffer, const char *path) {
@@ -190,10 +253,10 @@ void text_buffer_close(TextBuffer *buffer) {
     memset(buffer, 0, sizeof(*buffer));
 }
 
-bool text_buffer_reload(TextBuffer *buffer) {
+bool text_buffer_reload_encoding(TextBuffer *buffer, TextEncoding encoding) {
     TextBuffer replacement;
     if (!buffer) return false;
-    if (!text_buffer_open(&replacement, buffer->path)) {
+    if (!text_buffer_open_encoding(&replacement, buffer->path, encoding)) {
         strncpy(buffer->error, replacement.error, sizeof(buffer->error) - 1);
         buffer->error[sizeof(buffer->error) - 1] = '\0';
         return false;
@@ -201,6 +264,30 @@ bool text_buffer_reload(TextBuffer *buffer) {
     text_buffer_close(buffer);
     *buffer = replacement;
     return true;
+}
+
+bool text_buffer_reload(TextBuffer *buffer) {
+    return buffer ? text_buffer_reload_encoding(buffer, buffer->encoding) : false;
+}
+
+bool text_buffer_set_encoding(TextBuffer *buffer, TextEncoding encoding) {
+    if (!buffer) return false;
+    if (encoding <= TEXT_ENCODING_AUTO || encoding > TEXT_ENCODING_GB18030) {
+        set_error(buffer, "choose an output encoding");
+        return false;
+    }
+    if (buffer->encoding != encoding) {
+        buffer->encoding = encoding;
+        buffer->encoding_bom = encoding == TEXT_ENCODING_UTF8_BOM ||
+                               encoding == TEXT_ENCODING_UTF16LE ||
+                               encoding == TEXT_ENCODING_UTF16BE;
+        buffer->modified = true;
+    }
+    return true;
+}
+
+TextEncoding text_buffer_encoding(const TextBuffer *buffer) {
+    return buffer ? buffer->encoding : TEXT_ENCODING_AUTO;
 }
 
 bool text_buffer_get(const TextBuffer *buffer, size_t offset, uint8_t *value) {
@@ -306,6 +393,7 @@ static bool install_temporary(TextBuffer *buffer, const char *temporary, const c
         set_error(buffer, "backup already exists: %s", backup);
         return false;
     }
+    if (rename(temporary, destination) == 0) return true;
     if (existed && !copy_file(buffer, destination, backup, "backup")) return false;
     if (!copy_file(buffer, temporary, destination, "install")) {
         strncpy(install_error, buffer->error, sizeof(install_error) - 1);
@@ -326,11 +414,77 @@ static bool install_temporary(TextBuffer *buffer, const char *temporary, const c
     return true;
 }
 
+static bool write_encoded(TextBuffer *buffer, FILE *file) {
+    uint8_t output[COPY_BLOCK_SIZE];
+    size_t count = 0;
+    size_t offset = 0;
+    size_t size = text_buffer_size(buffer);
+    size_t tail = buffer->capacity - buffer->gap_end;
+    if (buffer->encoding == TEXT_ENCODING_UTF8) {
+        return (!buffer->gap_start ||
+                fwrite(buffer->data, 1, buffer->gap_start, file) == buffer->gap_start) &&
+               (!tail || fwrite(buffer->data + buffer->gap_end, 1, tail, file) == tail);
+    }
+    if (buffer->encoding == TEXT_ENCODING_UTF8_BOM) {
+        output[count++] = 0xef;
+        output[count++] = 0xbb;
+        output[count++] = 0xbf;
+    } else if (buffer->encoding_bom &&
+               (buffer->encoding == TEXT_ENCODING_UTF16LE ||
+                buffer->encoding == TEXT_ENCODING_UTF16BE)) {
+        output[count++] = buffer->encoding == TEXT_ENCODING_UTF16LE ? 0xff : 0xfe;
+        output[count++] = buffer->encoding == TEXT_ENCODING_UTF16LE ? 0xfe : 0xff;
+    }
+    while (offset < size) {
+        const uint8_t *input;
+        size_t available;
+        uint8_t joined[4];
+        uint8_t encoded[4];
+        uint32_t value;
+        int used;
+        size_t written;
+        if (offset < buffer->gap_start) {
+            input = buffer->data + offset;
+            available = buffer->gap_start - offset;
+            if (available < 4 && tail) {
+                size_t extra = tail < 4 - available ? tail : 4 - available;
+                memcpy(joined, input, available);
+                memcpy(joined + available, buffer->data + buffer->gap_end, extra);
+                input = joined;
+                available += extra;
+            }
+        } else {
+            input = buffer->data + buffer->gap_end + offset - buffer->gap_start;
+            available = size - offset;
+        }
+        used = text_encoding_decode(TEXT_ENCODING_UTF8, input, available, &value);
+        if (used <= 0) {
+            set_error(buffer, "invalid UTF-8 sequence at byte %lu", (unsigned long)offset);
+            return false;
+        }
+        written = text_encoding_encode(buffer->encoding, value, encoded);
+        if (!written) {
+            set_error(buffer, "U+%04lX cannot be saved as %s", (unsigned long)value,
+                      text_encoding_name(buffer->encoding));
+            return false;
+        }
+        if (count + written > sizeof(output)) {
+            if (fwrite(output, 1, count, file) != count) return false;
+            count = 0;
+        }
+        memcpy(output + count, encoded, written);
+        count += written;
+        offset += (size_t)used;
+    }
+    return !count || fwrite(output, 1, count, file) == count;
+}
+
 bool text_buffer_save_as(TextBuffer *buffer, const char *path) {
     char temporary[NEDIT_PATH_MAX];
     FILE *output;
-    size_t tail;
     if (!buffer || !buffer->data || !path || !path[0]) return false;
+    buffer->modified = true;
+    buffer->error[0] = '\0';
     if (!suffix_path(temporary, path, ".nedit.tmp")) {
         set_error(buffer, "path is too long for temporary file");
         return false;
@@ -341,10 +495,8 @@ bool text_buffer_save_as(TextBuffer *buffer, const char *path) {
         set_error(buffer, "cannot create temporary file: %s", strerror(errno));
         return false;
     }
-    tail = buffer->capacity - buffer->gap_end;
-    if ((buffer->gap_start && fwrite(buffer->data, 1, buffer->gap_start, output) != buffer->gap_start) ||
-        (tail && fwrite(buffer->data + buffer->gap_end, 1, tail, output) != tail)) {
-        set_error(buffer, "temporary file write failed: %s", strerror(errno));
+    if (!write_encoded(buffer, output)) {
+        if (!buffer->error[0]) set_error(buffer, "temporary file write failed: %s", strerror(errno));
         fclose(output);
         remove(temporary);
         return false;

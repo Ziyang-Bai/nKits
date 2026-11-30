@@ -15,7 +15,8 @@ CORE := src/fs.c src/usb_msc.c src/bot.c src/resident.c src/resident_check.c \
 	src/input.c src/ui.c src/text.c \
 	third_party/fatfs/ff.c third_party/fatfs/ffunicode.c
 SOURCES := tools/diagnose_main.c tools/diagnose_run.c tools/diagnose_usb.c $(CORE)
-OBJECTS := $(addprefix $(BUILD)/,$(SOURCES:.c=.o)) $(BUILD)/src/resident_gate.o $(BUILD)/common/draw.o
+OBJECTS := $(addprefix $(BUILD)/,$(SOURCES:.c=.o)) $(BUILD)/src/resident_gate.o \
+	$(BUILD)/common/draw.o $(BUILD)/common/ui.o
 CPPFLAGS := -DNUSB_DIAGNOSTIC=1 -DNKITS_VERSION='"$(VERSION)"' \
 	-DNKITS_COMMIT='"$(COMMIT)"' -DNKITS_STAGE='"$(STAGE)"'
 CFLAGS := -std=gnu99 -Wall -Wextra -marm -Os -ffunction-sections -fdata-sections \
@@ -36,6 +37,7 @@ $(BUILD)/resident_build.h: ../tests/build_id.py Makefile FORCE
 		--cppflags '$(subst ','"'"',$(CPPFLAGS))' --cflags '$(CFLAGS)' \
 		--asflags '$(ASFLAGS)' --ldflags='$(LDFLAGS)' --zehnflags '$(ZEHNFLAGS)' \
 		--extra-source tools/diagnose.h --extra-source tools/Makefile \
+		--extra-source ../common/ui.c --extra-source ../common/ui.h \
 		$(foreach source,$(filter tools/%,$(SOURCES)),--extra-source $(source)) \
 		--version '$(VERSION)' --commit '$(COMMIT)' --stage '$(STAGE)'
 

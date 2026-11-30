@@ -25,8 +25,8 @@
 #include "diagnose.h"
 #include "../../common/ui.h"
 
-#include <errno.h>
 #include <ctype.h>
+#include <errno.h>
 #include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -44,6 +44,7 @@
 #endif
 
 static Clock state;
+static ClockOverlay overlay;
 static const char title[] = "nClock";
 static uint32_t backup_raw;
 static void (*native_msgbox)(int, const char *, const char *, const char **);
@@ -69,7 +70,7 @@ void clock_diag_abort(const char *reason) {
         clock_ui_close();
     }
     clock_diag("run.abort", 0);
-    show_msgbox(title, reason);
+    ui_message(title, reason);
     clock_diag_finish(1);
     _exit(1);
 }
@@ -77,10 +78,14 @@ void clock_diag_abort(const char *reason) {
 
 static bool tick(void *data) {
     Clock *clock = data;
-    if (clock->foreground || clock->disabled) return false;
+    if (clock->foreground || clock->disabled) {
+        if (overlay.width) clock_overlay_clear(&overlay, resident_framebuffer());
+        return false;
+    }
     uint32_t raw = resident_seconds();
     clock_update(clock, raw);
-    if (clock->visible) clock_draw(clock, raw, resident_framebuffer());
+    if (clock->visible || overlay.width)
+        clock_overlay_draw(&overlay, clock, raw, resident_framebuffer());
     return clock->pending || (uint32_t)(raw - backup_raw) >= 60;
 }
 
@@ -134,12 +139,12 @@ static void service(Clock *clock) {
     save_config(clock, false);
     if (pending & CLOCK_ALARM) {
         clock_diag("alarm.dialog.before", pending);
-        show_msgbox(title, L("Time is up.", "时间到。", "Temps écoulé."));
+        ui_message(title, L("Time is up.", "时间到。", "Temps écoulé."));
         clock_diag("alarm.dialog.after", pending);
         if (clock->reboot) clock_reboot();
     } else if (pending & CLOCK_WARN) {
         clock_diag("alarm.dialog.before", pending);
-        show_msgbox(title, L("5 minutes left.", "还剩 5 分钟。", "Il reste 5 minutes."));
+        ui_message(title, L("5 minutes left.", "还剩 5 分钟。", "Il reste 5 minutes."));
         clock_diag("alarm.dialog.after", pending);
     }
     wait_no_key_pressed();
@@ -177,42 +182,38 @@ static void event(void *data, struct s_ns_event *event_data) {
     }
 }
 
-static bool number(const char *text, int minimum, int maximum, int *value) {
-    char *end;
-    errno = 0;
-    long parsed = strtol(text, &end, 10);
-    if (text == end || errno == ERANGE || parsed < minimum || parsed > maximum) return false;
-    while (isspace((unsigned char)*end)) ++end;
-    if (*end) return false;
-    *value = (int)parsed;
-    return true;
-}
-
 static bool edit_date_time(ClockDate *date, bool day, bool time, const char *caption) {
     ClockDate next = *date;
     unsigned page = 0, pages = day && time ? 2 : 1;
     for (;;) {
         bool date_page = day && page == 0;
-        char heading[96], hour[12], minute[12], second[12];
+        char heading[96], text[32];
         if (pages == 2) snprintf(heading, sizeof(heading), "%s (%u/2)", caption, page + 1);
         else snprintf(heading, sizeof(heading), "%s", caption);
-        snprintf(hour, sizeof(hour), "%d", next.hour);
-        snprintf(minute, sizeof(minute), "%d", next.minute);
-        snprintf(second, sizeof(second), "%d", next.second);
-        ndialog_t *dialog = ndlg_create(heading);
-        if (!dialog) return false;
-        bool ready;
-        if (date_page) {
-            ready = ndlg_add_spinbox(dialog, L("Year", "年", "Année"), 1970, 2106, 1, &next.year) == 0 &&
-                ndlg_add_spinbox(dialog, L("Month", "月", "Mois"), 1, 12, 1, &next.month) == 0 &&
-                ndlg_add_spinbox(dialog, L("Day", "日", "Jour"), 1, 31, 1, &next.day) == 0;
-        } else {
-            ready = ndlg_add_text_entry(dialog, L("Hour (0-23)", "小时（0-23）", "Heure (0-23)"), hour, sizeof(hour)) == 0 &&
-                ndlg_add_text_entry(dialog, L("Minute (0-59)", "分钟（0-59）", "Minute (0-59)"), minute, sizeof(minute)) == 0 &&
-                ndlg_add_text_entry(dialog, L("Second (0-59)", "秒（0-59）", "Seconde (0-59)"), second, sizeof(second)) == 0;
+        if (date_page) snprintf(text, sizeof(text), "%04d-%02d-%02d", next.year, next.month, next.day);
+        else snprintf(text, sizeof(text), "%02d:%02d:%02d", next.hour, next.minute, next.second);
+        if (!ui_input_text(heading, date_page ? "YYYY-MM-DD" : "HH:MM:SS", text, text, sizeof(text)))
+            return false;
+        int *parts[] = {date_page ? &next.year : &next.hour,
+                        date_page ? &next.month : &next.minute,
+                        date_page ? &next.day : &next.second};
+        char *end = text;
+        unsigned parsed;
+        for (parsed = 0; parsed < 3; ++parsed) {
+            char *start = end;
+            long value = strtol(start, &end, 10);
+            if (start == end || value < 0 || value > INT32_MAX) break;
+            *parts[parsed] = (int)value;
+            if (parsed < 2) {
+                if (*end != (date_page ? '-' : ':')) break;
+                ++end;
+            }
         }
-        if (!ready) { ndlg_destroy(dialog); return false; }
-        if (!ui_show(dialog)) return false;
+        while (isspace((unsigned char)*end)) ++end;
+        if (parsed != 3 || *end) {
+            ui_message(title, L("Invalid date or time.", "日期或时间无效。", "Date ou heure invalide."));
+            continue;
+        }
         int64_t value;
         if (date_page) {
             ClockDate midnight = next;
@@ -222,13 +223,11 @@ static bool edit_date_time(ClockDate *date, bool day, bool time, const char *cap
                 *date = next;
                 return true;
             }
-        } else if (number(hour, 0, 23, &next.hour) &&
-                   number(minute, 0, 59, &next.minute) &&
-                   number(second, 0, 59, &next.second)) {
+        } else {
             if (clock_from_date(&next, &value)) { *date = next; return true; }
             if (pages == 2) page = 0;
         }
-        show_msgbox(title, L("Invalid date or time.", "日期或时间无效。", "Date ou heure invalide."));
+        ui_message(title, L("Invalid date or time.", "日期或时间无效。", "Date ou heure invalide."));
     }
 }
 
@@ -248,30 +247,27 @@ static void change_time(Clock *clock, bool day) {
         date.day = current.day;
     }
     if (!clock_set_time(clock, resident_seconds(), &date))
-        show_msgbox(title, L("Latest date: 2106-02-07 06:28:15.",
+        ui_message(title, L("Latest date: 2106-02-07 06:28:15.",
             "最晚日期：2106-02-07 06:28:15。", "Date limite : 2106-02-07 06:28:15."));
 }
 
 static bool duration(uint32_t *result) {
-    char days[12] = "0", hours[12] = "0", minutes[12] = "3", seconds[12] = "0";
+    int days = 0, hours = 0, minutes = 3, seconds = 0;
+    UiField fields[] = {
+        {.label=L("Days", "天", "Jours"), .type=UI_FIELD_NUMBER,
+         .value=&days, .min=0, .max=49710, .step=1},
+        {.label=L("Hours (0-23)", "小时（0-23）", "Heures (0-23)"), .type=UI_FIELD_NUMBER,
+         .value=&hours, .min=0, .max=23, .step=1},
+        {.label=L("Minutes (0-59)", "分钟（0-59）", "Minutes (0-59)"), .type=UI_FIELD_NUMBER,
+         .value=&minutes, .min=0, .max=59, .step=1},
+        {.label=L("Seconds (0-59)", "秒（0-59）", "Secondes (0-59)"), .type=UI_FIELD_NUMBER,
+         .value=&seconds, .min=0, .max=59, .step=1}
+    };
     for (;;) {
-        ndialog_t *dialog = ndlg_create(L("Countdown duration", "倒计时时长", "Durée du minuteur"));
-        if (!dialog) return false;
-        if (ndlg_add_text_entry(dialog, L("Days", "天", "Jours"), days, sizeof(days)) ||
-            ndlg_add_text_entry(dialog, L("Hours (0-23)", "小时（0-23）", "Heures (0-23)"), hours, sizeof(hours)) ||
-            ndlg_add_text_entry(dialog, L("Minutes (0-59)", "分钟（0-59）", "Minutes (0-59)"), minutes, sizeof(minutes)) ||
-            ndlg_add_text_entry(dialog, L("Seconds (0-59)", "秒（0-59）", "Secondes (0-59)"), seconds, sizeof(seconds))) {
-            ndlg_destroy(dialog);
-            return false;
-        }
-        if (!ui_show(dialog)) return false;
-        int d, h, m, s;
-        if (number(days, 0, 49710, &d) && number(hours, 0, 23, &h) &&
-            number(minutes, 0, 59, &m) && number(seconds, 0, 59, &s)) {
-            uint64_t value = (uint64_t)d * 86400 + (unsigned)h * 3600 + (unsigned)m * 60 + (unsigned)s;
-            if (value && value <= UINT32_MAX) { *result = (uint32_t)value; return true; }
-        }
-        show_msgbox(title, L("Use 1 second to 49710 days 06:28:15.",
+        if (!ui_form(L("Countdown duration", "倒计时时长", "Durée du minuteur"), fields, 4)) return false;
+        uint64_t value = (uint64_t)days * 86400 + (unsigned)hours * 3600 + (unsigned)minutes * 60 + (unsigned)seconds;
+        if (value && value <= UINT32_MAX) { *result = (uint32_t)value; return true; }
+        ui_message(title, L("Use 1 second to 49710 days 06:28:15.",
             "范围：1 秒至 49710 天 06:28:15。", "De 1 seconde à 49710 jours 06:28:15."));
     }
 }
@@ -314,34 +310,29 @@ static bool copy_self(const char *source, const char *target, bool move) {
 
 static void startup_install(void) {
     if (!strcmp(self_path, STARTUP_PATH)) {
-        show_msgbox(title, L("Startup is already enabled. Move nclock.tns out of /documents/ndless/startup to disable it.",
+        ui_message(title, L("Startup is already enabled. Move nclock.tns out of /documents/ndless/startup to disable it.",
             "已启用自启动。移出 /documents/ndless/startup 中的 nclock.tns 即可关闭。",
             "Démarrage automatique actif. Retirez nclock.tns de /documents/ndless/startup pour le désactiver."));
         return;
     }
-    if (show_msgbox_2b(title, L("Move nClock to startup?", "将 nClock 移至自启动目录？",
+    if (ui_confirm(title, L("Move nClock to startup?", "将 nClock 移至自启动目录？",
             "Déplacer nClock dans le dossier de démarrage ?"),
-            L("Cancel", "取消", "Annuler"), L("Move", "移动", "Déplacer")) != 2) return;
+            L("Move", "移动", "Déplacer"), L("Cancel", "取消", "Annuler")) != 1) return;
     mkdir("/documents/ndless", 0);
     mkdir("/documents/ndless/startup", 0);
     if (copy_self(self_path, STARTUP_PATH, true)) {
         strcpy(self_path, STARTUP_PATH);
-        show_msgbox(title, L("Startup enabled.", "已启用自启动。", "Démarrage automatique activé."));
+        ui_message(title, L("Startup enabled.", "已启用自启动。", "Démarrage automatique activé."));
         refresh_osscr();
-    } else show_msgbox(title, L("Move failed. Check the startup folder for an existing copy.",
+    } else ui_message(title, L("Move failed. Check the startup folder for an existing copy.",
         "移动失败。请检查自启动目录中是否已有副本。",
         "Déplacement impossible. Vérifiez la copie du dossier de démarrage."));
 }
 
 static bool choose_bool(const char *heading, const char *label, bool *value) {
     int enabled = *value;
-    ndialog_t *dialog = ndlg_create(heading);
-    if (!dialog) return false;
-    if (ndlg_add_checkbox(dialog, label, &enabled)) {
-        ndlg_destroy(dialog);
-        return false;
-    }
-    if (!ui_show(dialog)) return false;
+    UiField field = {.label=label, .type=UI_FIELD_CHECK, .value=&enabled};
+    if (!ui_form(heading, &field, 1)) return false;
     *value = enabled != 0;
     return true;
 }
@@ -365,7 +356,7 @@ static void countdown_options(Clock *clock) {
         clock_to_date(clock_time(clock, resident_seconds()), &date);
         if (!edit_date_time(&date, true, true, L("Target time", "目标时间", "Heure cible"))) return;
         if (!clock_target(clock, resident_seconds(), &date)) {
-            show_msgbox(title, L("Choose a future time before 2106-02-07 06:28:16.",
+            ui_message(title, L("Choose a future time before 2106-02-07 06:28:16.",
                 "请选择未来时间，最晚为 2106-02-07 06:28:15。",
                 "Choisissez une date future, au plus tard le 2106-02-07 à 06:28:15."));
             return;
@@ -383,10 +374,10 @@ static void countdown_options(Clock *clock) {
         bool reboot = clock->reboot;
         if (!choose_bool(L("Restart at end", "到期重启", "Redémarrage à la fin"),
                 L("Restart when time is up", "时间到后重启", "Redémarrer à la fin"), &reboot)) return;
-        if (reboot && !clock->reboot && show_msgbox_2b(title,
+        if (reboot && !clock->reboot && ui_confirm(title,
                 L("Restart when time is up? Save your work first.", "时间到后将重启，请先保存文档。",
                   "Redémarrer à la fin ? Enregistrez vos documents."),
-                L("Cancel", "取消", "Annuler"), L("Enable", "启用", "Activer")) != 2) return;
+                L("Enable", "启用", "Activer"), L("Cancel", "取消", "Annuler")) != 1) return;
         clock->reboot = reboot;
     } else if (action == 4) clock_stop(clock);
     else return;
@@ -396,40 +387,28 @@ static void countdown_options(Clock *clock) {
 static void screen_options(Clock *clock) {
     int brightness = (int)clock_ui_brightness();
     int maximum = (int)clock_ui_max_brightness();
-    char timeout[16];
-    snprintf(timeout, sizeof(timeout), "%lu", (unsigned long)clock->timeout);
-    for (;;) {
-        ndialog_t *dialog = ndlg_create(L("Screen", "屏幕", "Écran"));
-        if (!dialog) return;
-        if (ndlg_add_spinbox(dialog, L("Brightness", "亮度", "Luminosité"), 1, maximum, 1, &brightness) ||
-            ndlg_add_text_entry(dialog, L("Idle timeout (s)", "待机时间（秒）", "Veille (s)"), timeout, sizeof(timeout))) {
-            ndlg_destroy(dialog);
-            return;
-        }
-        if (!ui_show(dialog)) return;
-        int value;
-        if (number(timeout, 5, INT32_MAX, &value)) {
-            clock->timeout = (uint32_t)value;
-            clock_ui_level((unsigned)brightness);
-            return;
-        }
-        show_msgbox(title, L("Enter at least 5 seconds.", "请输入至少 5 秒。", "Saisissez au moins 5 secondes."));
-    }
+    int timeout = (int)clock->timeout;
+    UiField fields[] = {
+        {.label=L("Brightness", "亮度", "Luminosité"), .type=UI_FIELD_NUMBER,
+         .value=&brightness, .min=1, .max=maximum, .step=1},
+        {.label=L("Idle timeout (s)", "待机时间（秒）", "Veille (s)"), .type=UI_FIELD_NUMBER,
+         .value=&timeout, .min=5, .max=INT32_MAX, .step=1}
+    };
+    if (!ui_form(L("Screen", "屏幕", "Écran"), fields, 2)) return;
+    clock->timeout = (uint32_t)timeout;
+    clock_ui_level((unsigned)brightness);
 }
 
 static void display_options(Clock *clock) {
     const char *formats[] = {L("24-hour", "24 小时制", "24 heures"), L("12-hour", "12 小时制", "12 heures"), NULL};
     int format = clock->hour12, seconds = clock->seconds, visible = clock->visible, flip = clock->flip;
-    ndialog_t *dialog = ndlg_create(L("Display", "显示", "Affichage"));
-    if (!dialog) return;
-    bool ready = ndlg_add_combobox(dialog, L("Format", "时制", "Format"), formats, &format) == 0 &&
-        ndlg_begin_group(dialog, DLG_LAYOUT_FLOW_H) == 0 &&
-        ndlg_add_checkbox(dialog, L("Seconds", "显示秒", "Secondes"), &seconds) == 0 &&
-        ndlg_add_checkbox(dialog, L("Mini clock", "迷你时钟", "Mini-horloge"), &visible) == 0 &&
-        ndlg_end_group(dialog) == 0 &&
-        ndlg_add_checkbox(dialog, L("Rotate 180°", "翻转屏幕", "Rotation 180°"), &flip) == 0;
-    if (!ready) { ndlg_destroy(dialog); return; }
-    if (!ui_show(dialog)) return;
+    UiField fields[] = {
+        {.label=L("Format", "时制", "Format"), .type=UI_FIELD_CHOICE, .value=&format, .choices=formats},
+        {.label=L("Seconds", "显示秒", "Secondes"), .type=UI_FIELD_CHECK, .value=&seconds},
+        {.label=L("Mini clock", "迷你时钟", "Mini-horloge"), .type=UI_FIELD_CHECK, .value=&visible},
+        {.label=L("Rotate 180°", "翻转屏幕", "Rotation 180°"), .type=UI_FIELD_CHECK, .value=&flip}
+    };
+    if (!ui_form(L("Display", "显示", "Affichage"), fields, 4)) return;
     clock->hour12 = format != 0;
     clock->seconds = seconds != 0;
     clock->visible = visible != 0;
@@ -443,34 +422,39 @@ static void options(Clock *clock) {
         L("Screen", "屏幕", "Écran"), L("Check on boot", "开机校时", "Vérifier au démarrage"),
         L("Enable startup", "设为开机启动", "Démarrage automatique"), L("About", "关于", "À propos")
     };
-    int choice = clock_ui_menu(clock, L("Clock settings", "时钟设置", "Réglages de l'horloge"), items, 8, false);
-    if (choice == 0) display_options(clock);
-    else if (choice == 1 || choice == 2) change_time(clock, choice == 1);
-    else if (choice == 3) clock_ui_position(clock);
-    else if (choice == 4) screen_options(clock);
-    else if (choice == 5) choose_bool(L("Check on boot", "开机校时", "Vérifier au démarrage"),
-        L("Confirm date/time on startup", "启动时确认日期和时间", "Vérifier la date au démarrage"), &clock->check_time);
-    else if (choice == 6) startup_install();
-    else if (choice == 7) ui_about("nClock",
-        "Copyright (c) 2014 Levak\nXavier Andreani, 2016", "GPL-3.0-or-later");
-    service(clock);
+    for (;;) {
+        int choice = clock_ui_menu(clock, L("Clock settings", "时钟设置", "Réglages de l'horloge"), items, 8, false);
+        if (choice < 0) return;
+        if (choice == 0) display_options(clock);
+        else if (choice == 1 || choice == 2) change_time(clock, choice == 1);
+        else if (choice == 3) clock_ui_position(clock);
+        else if (choice == 4) screen_options(clock);
+        else if (choice == 5) choose_bool(L("Check on boot", "开机校时", "Vérifier au démarrage"),
+            L("Confirm date/time on startup", "启动时确认日期和时间", "Vérifier la date au démarrage"), &clock->check_time);
+        else if (choice == 6) startup_install();
+        else if (choice == 7) ui_about("nClock",
+            "Copyright (c) 2014 Levak\nXavier Andreani, 2016", "GPL-3.0-or-later");
+        service(clock);
+        if (!save_config(clock, false)) ui_message(title, L(
+            "Settings active. Could not save " SAVE_CONFIG_PATH ".",
+            "设置已生效，写入失败：" SAVE_CONFIG_PATH,
+            "Réglages actifs. Enregistrement impossible : " SAVE_CONFIG_PATH));
+    }
 }
 
 static void startup_check(Clock *clock, bool first) {
     char text[80], message[240];
     if (first) {
         int hour12 = clock->hour12, seconds = clock->seconds, check = clock->check_time;
-        ndialog_t *dialog = ndlg_create(title);
-        if (dialog) {
-            if (ndlg_add_checkbox(dialog, L("12-hour format", "12 小时制", "Format 12 heures"), &hour12) ||
-                ndlg_add_checkbox(dialog, L("Seconds", "显示秒", "Secondes"), &seconds) ||
-                ndlg_add_checkbox(dialog, L("Check date on boot", "开机校时", "Vérifier la date au démarrage"), &check)) {
-                ndlg_destroy(dialog);
-            } else if (ui_show(dialog)) {
-                clock->hour12 = hour12 != 0;
-                clock->seconds = seconds != 0;
-                clock->check_time = check != 0;
-            }
+        UiField fields[] = {
+            {.label=L("12-hour format", "12 小时制", "Format 12 heures"), .type=UI_FIELD_CHECK, .value=&hour12},
+            {.label=L("Seconds", "显示秒", "Secondes"), .type=UI_FIELD_CHECK, .value=&seconds},
+            {.label=L("Check date on boot", "开机校时", "Vérifier la date au démarrage"), .type=UI_FIELD_CHECK, .value=&check}
+        };
+        if (ui_form(title, fields, 3)) {
+            clock->hour12 = hour12 != 0;
+            clock->seconds = seconds != 0;
+            clock->check_time = check != 0;
         }
     }
     if (!first && !clock->check_time) return;
@@ -483,11 +467,11 @@ static void startup_check(Clock *clock, bool first) {
     size_t used = strlen(message);
     snprintf(message + used, sizeof(message) - used, "\nDIAG D%04u", clock_diag_step());
 #endif
-    int choice = show_msgbox_2b(title, message, L("Keep", "保留", "Garder"), L("Change", "修改", "Modifier"));
+    int choice = ui_confirm(title, message, L("Change", "修改", "Modifier"), L("Keep", "保留", "Garder"));
     clock_diag("date.dialog.after", (unsigned)choice);
-    if (choice == 2 && edit_date_time(&date, true, true, L("Date and time", "日期和时间", "Date et heure")) &&
+    if (choice == 1 && edit_date_time(&date, true, true, L("Date and time", "日期和时间", "Date et heure")) &&
         !clock_set_time(clock, resident_seconds(), &date))
-        show_msgbox(title, L("Latest date: 2106-02-07 06:28:15.",
+        ui_message(title, L("Latest date: 2106-02-07 06:28:15.",
             "最晚日期：2106-02-07 06:28:15。", "Date limite : 2106-02-07 06:28:15."));
 }
 
@@ -496,14 +480,14 @@ static bool uninstall(Clock *clock) {
     clock->visible = false;
     clock->disabled = true;
     if (remove(CONFIG_PATH) && errno != ENOENT) {
-        show_msgbox(title, L("Could not delete nclock.cfg.", "删除 nclock.cfg 失败。", "Suppression de nclock.cfg impossible."));
+        ui_message(title, L("Could not delete nclock.cfg.", "删除 nclock.cfg 失败。", "Suppression de nclock.cfg impossible."));
         return false;
     }
     refresh_osscr();
-    show_msgbox(title, L("Clock stopped. Remove its startup copy to keep it stopped.",
+    ui_message(title, L("Clock stopped. Remove its startup copy to keep it stopped.",
         "时钟已停止。请移除自启动副本。", "Horloge arrêtée. Retirez sa copie du dossier de démarrage."));
-    if (show_msgbox_2b(title, L("Restart now?", "现在重启？", "Redémarrer maintenant ?"),
-        L("Later", "稍后", "Plus tard"), L("Restart", "重启", "Redémarrer")) == 2) clock_reboot();
+    if (ui_confirm(title, L("Restart now?", "现在重启？", "Redémarrer maintenant ?"),
+        L("Restart", "重启", "Redémarrer"), L("Later", "稍后", "Plus tard")) == 1) clock_reboot();
     return true;
 }
 
@@ -516,7 +500,7 @@ int app_run(int argc, char **argv) {
     Clock *clock;
     clock_diag("app.entry", startup);
     if (nl_ndless_rev() < 2023) {
-        if (!startup) show_msgbox(title, L("Ndless r2023 required.", "需要 Ndless r2023。", "Ndless r2023 requis."));
+        if (!startup) ui_message(title, L("Ndless r2023 required.", "需要 Ndless r2023。", "Ndless r2023 requis."));
         return 1;
     }
     if (argc < 1 || strlen(argv[0]) >= sizeof(self_path)) return 1;
@@ -536,8 +520,8 @@ int app_run(int argc, char **argv) {
         name = self_path + folder;
     }
     if (!startup && !strcmp(name, "uninstall.tns") &&
-        show_msgbox_2b(title, L("Uninstall nClock?", "卸载 nClock？", "Désinstaller nClock ?"),
-            L("Cancel", "取消", "Annuler"), L("Uninstall", "卸载", "Désinstaller")) != 2) return 0;
+        ui_confirm(title, L("Uninstall nClock?", "卸载 nClock？", "Désinstaller nClock ?"),
+            L("Uninstall", "卸载", "Désinstaller"), L("Cancel", "取消", "Annuler")) != 1) return 0;
     clock_diag("resident.install.before", 0);
     clock = resident_install(0x4e434c4bu, NKITS_BUILD_ID, &state, sizeof(state), tick, event, &fresh, &error);
 #ifdef NCLOCK_DIAGNOSTIC
@@ -546,7 +530,7 @@ int app_run(int argc, char **argv) {
 #endif
     clock_diag("resident.install.after", (unsigned)(uintptr_t)clock);
     if (!clock) {
-        if (!startup) show_msgbox(title, error ? ui_error(error) :
+        if (!startup) ui_message(title, error ? ui_error(error) :
             L("Could not start nClock.", "启动 nClock 失败。", "Démarrage de nClock impossible."));
         return 1;
     }
@@ -595,7 +579,7 @@ int app_run(int argc, char **argv) {
         diag_ui = opened;
 #endif
         clock_diag("ui.open.after", opened);
-        if (!opened) show_msgbox(title, L("Cannot open the clock display.", "打开时钟界面失败。", "Affichage de l'horloge indisponible."));
+        if (!opened) ui_message(title, L("Cannot open the clock display.", "打开时钟界面失败。", "Affichage de l'horloge indisponible."));
         else {
             for (;;) {
                 int choice = clock_ui_menu(clock, title, items, 3, true);
@@ -606,7 +590,7 @@ int app_run(int argc, char **argv) {
                 if (choice == 0) options(clock);
                 else if (choice == 1) countdown_options(clock);
                 else break;
-                if (!save_config(clock, false)) show_msgbox(title, L(
+                if (choice == 1 && !save_config(clock, false)) ui_message(title, L(
                     "Settings active. Could not save " SAVE_CONFIG_PATH ".",
                     "设置已生效，写入失败：" SAVE_CONFIG_PATH,
                     "Réglages actifs. Enregistrement impossible : " SAVE_CONFIG_PATH));
@@ -624,7 +608,7 @@ int app_run(int argc, char **argv) {
 #endif
     clock->foreground = false;
     if (!save_config(clock, false) && !startup)
-        show_msgbox(title, L("Settings active. Could not save " SAVE_CONFIG_PATH ".",
+        ui_message(title, L("Settings active. Could not save " SAVE_CONFIG_PATH ".",
             "设置已生效，写入失败：" SAVE_CONFIG_PATH,
             "Réglages actifs. Enregistrement impossible : " SAVE_CONFIG_PATH));
 #ifdef NCLOCK_DIAGNOSTIC

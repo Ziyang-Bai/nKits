@@ -2,7 +2,11 @@
 #include "version.h"
 
 #include <stddef.h>
+#include <ctype.h>
+#include <errno.h>
+#include <libndls.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 
 static UiLanguage language;
@@ -89,25 +93,26 @@ const char *ui_error(const char *english) {
     return english;
 }
 
-bool ui_show(ndialog_t *dialog) {
-    if (!dialog) return false;
-    unsigned mask = interrupt_mask();
-    ndlg_set_button_bar(dialog, NDLG_BTN_SAVE_CANCEL);
-    restore_interrupts(0);
-    ndialog_result_t result = ndlg_show(dialog);
-    ndlg_destroy(dialog);
-    wait_no_key_pressed();
-    restore_interrupts(mask);
-    return result == NDLG_RESULT_SAVE || result == NDLG_RESULT_OK;
+Gc ui_gc_copy(Gc source) {
+    UiGcSetPort set_port = source ? ui_gc_port_setter(source) : NULL;
+    if (!set_port) return NULL;
+    UiGcState state = ui_gc_save(source);
+    gui_gc_begin(source);
+    void *port = source[10];
+    Gc gc = gui_gc_copy(source, 320, 240);
+    if (gc) gui_gc_setRegion(gc, 0, 0, 320, 240, 0, 0, 320, 240);
+    gui_gc_finish(source);
+    ui_gc_restore(source, &state);
+    set_port(port);
+    return gc;
 }
 
 bool ui_canvas_open(UiCanvas *canvas) {
     unsigned mask = interrupt_mask();
     if (!source) source = gui_gc_global_GC();
-    canvas->gc = source ? gui_gc_copy(source, 320, 240) : NULL;
+    canvas->gc = ui_gc_copy(source);
     if (!canvas->gc) { restore_interrupts(mask); return false; }
-    /* clipRect intersects the copied GC's viewport, so initialize its bounds. */
-    gui_gc_setRegion(canvas->gc, 0, 0, 320, 240, 0, 0, 320, 240);
+    restore_interrupts(mask);
     ui_canvas_begin(canvas);
     gui_gc_setColorRGB(canvas->gc, 255, 255, 255);
     gui_gc_fillRect(canvas->gc, 0, 0, 320, 240);
@@ -130,8 +135,13 @@ void ui_canvas_begin(UiCanvas *canvas) {
     gui_gc_clipRect(canvas->gc, 0, 0, 320, 240, GC_CRO_SET);
 }
 
+void ui_gc_finish(Gc gc) {
+    gui_gc_finish(gc);
+    ui_gc_restore_port(gc);
+}
+
 void ui_canvas_end(UiCanvas *canvas) {
-    gui_gc_finish(canvas->gc);
+    ui_gc_finish(canvas->gc);
     restore_interrupts(canvas->interrupt_mask);
 }
 
@@ -146,42 +156,333 @@ void ui_canvas_text(UiCanvas *canvas, int x, int y, int width, const char *text,
     gui_gc_clipRect(canvas->gc, 0, 0, 320, 240, GC_CRO_SET);
 }
 
-int ui_menu(UiCanvas *canvas, const char *heading, const char *const *items, unsigned count, unsigned selected) {
+enum { BACK = 1, ACCEPT, UP, DOWN, LEFT, RIGHT, SAVE, DIGIT = 10 };
+
+static int input(void) {
+    static const t_key *const digits[] = {
+        &KEY_NSPIRE_1, &KEY_NSPIRE_2, &KEY_NSPIRE_3,
+        &KEY_NSPIRE_4, &KEY_NSPIRE_5, &KEY_NSPIRE_6,
+        &KEY_NSPIRE_7, &KEY_NSPIRE_8, &KEY_NSPIRE_9
+    };
+    for (;;) {
+        if (isKeyPressed(KEY_NSPIRE_ESC)) return BACK;
+        if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_RET) ||
+            isKeyPressed(KEY_NSPIRE_CLICK)) return ACCEPT;
+        if (isKeyPressed(KEY_NSPIRE_UP)) return UP;
+        if (isKeyPressed(KEY_NSPIRE_DOWN)) return DOWN;
+        if (isKeyPressed(KEY_NSPIRE_LEFT)) return LEFT;
+        if (isKeyPressed(KEY_NSPIRE_RIGHT)) return RIGHT;
+        if (isKeyPressed(KEY_NSPIRE_TAB)) return SAVE;
+        for (unsigned i = 0; i < sizeof(digits) / sizeof(*digits); ++i)
+            if (isKeyPressed(*digits[i])) return DIGIT + (int)i;
+        msleep(25);
+    }
+}
+
+static void present(UiCanvas *canvas) {
+    ui_canvas_end(canvas);
+    lcd_blit(ui_canvas_pixels(canvas), SCR_320x240_565);
+}
+
+int ui_menu(UiCanvas *canvas, const char *heading, const char *const *items,
+            unsigned count, unsigned selected) {
+    if (!count) return -1;
+    unsigned mask = interrupt_mask();
+    /* SDK polling acknowledges its timer with CPU IRQs masked. */
+    restore_interrupts(mask | 0x80u);
+    int result = -1;
+    if (selected >= count) selected = count - 1;
+    unsigned first = selected >= UI_VISIBLE_ROWS ? selected - UI_VISIBLE_ROWS + 1 : 0;
     wait_no_key_pressed();
     for (;;) {
         ui_canvas_begin(canvas);
         ui_draw_header(canvas->gc, &ui_themes[0], heading);
-        unsigned first = selected >= 9 ? selected - 8 : 0;
-        for (unsigned i = first; i < count && i < first + 9; ++i)
-            ui_draw_row(canvas->gc, &ui_themes[0], 30 + (int)(i - first) * 20,
+        for (unsigned i = first; i < count && i < first + UI_VISIBLE_ROWS; ++i)
+            ui_draw_row(canvas->gc, &ui_themes[0], UI_LIST_Y + (int)(i - first) * UI_ROW_HEIGHT,
                         items[i], i == selected);
         ui_draw_footer(canvas->gc, &ui_themes[0],
-            ui_text("Arrows: select  Enter: open  Esc: back",
-                    "方向键选择  Enter 打开  Esc 返回",
-                    "Flèches : choisir  Entrée : ouvrir  Échap : retour"));
-        ui_canvas_end(canvas);
-        lcd_blit(ui_canvas_pixels(canvas), SCR_320x240_565);
-        for (;;) {
-            if (isKeyPressed(KEY_NSPIRE_ESC)) {
-                wait_no_key_pressed();
-                return -1;
+            ui_text("1-9 / Arrows: select  Enter: open  Esc: back",
+                    "1-9 / 方向键选择  Enter 打开  Esc 返回",
+                    "1-9 / Flèches : choisir  Entrée : ouvrir  Échap : retour"));
+        present(canvas);
+        int key = input();
+        wait_no_key_pressed();
+        if (key == BACK) break;
+        if (key == ACCEPT) { result = (int)selected; break; }
+        if (key >= DIGIT && (unsigned)(key - DIGIT) < count) { result = key - DIGIT; break; }
+        if (key == UP || key == LEFT) selected = selected ? selected - 1 : count - 1;
+        if (key == DOWN || key == RIGHT) selected = (selected + 1) % count;
+        if (selected < first) first = selected;
+        if (selected >= first + UI_VISIBLE_ROWS) first = selected - UI_VISIBLE_ROWS + 1;
+    }
+    restore_interrupts(mask);
+    return result;
+}
+
+void ui_message(const char *title, const char *body) {
+    unsigned mask = interrupt_mask(), top = 0;
+    UiCanvas canvas;
+    restore_interrupts(mask | 0x80u);
+    wait_no_key_pressed();
+    if (!ui_canvas_open(&canvas)) {
+        restore_interrupts(0);
+        show_msgbox(title, body);
+        restore_interrupts(mask);
+        return;
+    }
+    for (;;) {
+        ui_canvas_begin(&canvas);
+        ui_draw_header(canvas.gc, &ui_themes[0], title);
+        int height = UI_FOOTER_Y - UI_LIST_Y - 6;
+        int rows = ui_draw_paragraph(canvas.gc, body, 10, UI_LIST_Y, UI_WIDTH - 20,
+                                     height, Regular10, ui_themes[0].fg, top);
+        unsigned visible = (unsigned)(height / ui_line_height(canvas.gc, Regular10));
+        ui_draw_footer(canvas.gc, &ui_themes[0],
+            ui_text("Up/Down: scroll  Enter/Esc: back", "上下滚动  Enter/Esc 返回",
+                    "Haut/Bas : défiler  Entrée/Échap : retour"));
+        present(&canvas);
+        int key = input();
+        wait_no_key_pressed();
+        if (key == ACCEPT || key == BACK) break;
+        if ((key == UP || key == LEFT) && top) --top;
+        if ((key == DOWN || key == RIGHT) && top + visible < (unsigned)rows) ++top;
+    }
+    ui_canvas_close(&canvas);
+    restore_interrupts(mask);
+}
+
+int ui_confirm(const char *title, const char *body, const char *first, const char *second) {
+    unsigned mask = interrupt_mask(), selected = 1, top = 0;
+    UiCanvas canvas;
+    restore_interrupts(mask | 0x80u);
+    wait_no_key_pressed();
+    if (!ui_canvas_open(&canvas)) {
+        restore_interrupts(0);
+        int result = show_msgbox_2b(title, body, first, second);
+        restore_interrupts(mask);
+        return result == 1 ? 1 : 2;
+    }
+    int result = 2;
+    for (;;) {
+        ui_canvas_begin(&canvas);
+        ui_draw_header(canvas.gc, &ui_themes[0], title);
+        int height = 154 - UI_LIST_Y;
+        int rows = ui_draw_paragraph(canvas.gc, body, 10, UI_LIST_Y, UI_WIDTH - 20,
+                                     height, Regular10, ui_themes[0].fg, top);
+        unsigned visible = (unsigned)(height / ui_line_height(canvas.gc, Regular10));
+        ui_draw_row(canvas.gc, &ui_themes[0], 162, first, selected == 0);
+        ui_draw_row(canvas.gc, &ui_themes[0], 162 + UI_ROW_HEIGHT, second, selected == 1);
+        ui_draw_footer(canvas.gc, &ui_themes[0],
+            rows <= (int)visible ?
+                ui_text("Arrows choose  Enter confirm  Esc cancel",
+                        "方向键选择 Enter确认 Esc取消",
+                        "Flèches choisir Entrée confirmer Esc annuler") :
+                ui_text("↑↓ scroll  ←→ choose  Enter confirm  Esc cancel",
+                        "↑↓滚动 ←→选择 Enter确认 Esc取消",
+                        "↑↓ défiler ←→ choisir Entrée confirmer Esc annuler"));
+        present(&canvas);
+        int key = input();
+        if (key == BACK) break;
+        if (key == ACCEPT) { result = (int)selected + 1; break; }
+        if (key == LEFT || key == RIGHT ||
+            (rows <= (int)visible && (key == UP || key == DOWN))) selected ^= 1;
+        if (rows > (int)visible && key == UP && top) --top;
+        if (rows > (int)visible && key == DOWN && top + visible < (unsigned)rows) ++top;
+        wait_no_key_pressed();
+    }
+    ui_canvas_close(&canvas);
+    restore_interrupts(mask);
+    return result;
+}
+
+bool ui_input_u16(const char *title, const char *label, const uint16_t *initial,
+                   uint16_t *output, size_t capacity) {
+    if (!capacity) return false;
+    static const uint16_t empty[] = {0};
+    uint16_t heading[UI_LINE_UNITS], prompt[UI_LINE_UNITS];
+    unsigned mask = interrupt_mask();
+    restore_interrupts(mask | 0x80u);
+    String value = string_new(), message = string_new(), caption = string_new();
+    bool accepted = false;
+    if (value && message && caption) {
+        ui_utf8_to_u16(title, heading, UI_LINE_UNITS);
+        ui_utf8_to_u16(label, prompt, UI_LINE_UNITS);
+        string_set_utf16(value, (const char *)(initial ? initial : empty));
+        string_set_utf16(message, (const char *)prompt);
+        string_set_utf16(caption, (const char *)heading);
+        String fields[] = {message, value};
+        wait_no_key_pressed();
+        restore_interrupts(0);
+        int result = _show_msgUserInput(0, fields, caption->str, message->str);
+        restore_interrupts(mask | 0x80u);
+        if (result && value->str) {
+            const uint16_t *text = (const uint16_t *)value->str;
+            size_t length = 0;
+            while (length < capacity && text[length]) ++length;
+            if (length < capacity) {
+                memcpy(output, text, (length + 1) * sizeof(*output));
+                accepted = true;
             }
-            if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_RET) ||
-                isKeyPressed(KEY_NSPIRE_CLICK)) {
-                wait_no_key_pressed();
-                return (int)selected;
-            }
-            bool previous = isKeyPressed(KEY_NSPIRE_UP) || isKeyPressed(KEY_NSPIRE_LEFT);
-            bool next = isKeyPressed(KEY_NSPIRE_DOWN) || isKeyPressed(KEY_NSPIRE_RIGHT);
-            if (previous || next) {
-                if (previous) selected = selected ? selected - 1 : count - 1;
-                else selected = (selected + 1) % count;
-                wait_no_key_pressed();
-                break;
-            }
-            msleep(30);
         }
     }
+    if (caption) string_free(caption);
+    if (message) string_free(message);
+    if (value) string_free(value);
+    restore_interrupts(mask | 0x80u);
+    wait_no_key_pressed();
+    restore_interrupts(mask);
+    return accepted;
+}
+
+bool ui_input_text(const char *title, const char *label, const char *initial,
+                    char *output, size_t capacity) {
+    if (!capacity) return false;
+    size_t units = strlen(initial ? initial : "") + 1;
+    if (units < capacity) units = capacity;
+    uint16_t text[units];
+    ui_utf8_to_u16(initial ? initial : "", text, (int)units);
+    if (!ui_input_u16(title, label, text, text, units)) return false;
+    size_t bytes = 0;
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        size_t pos = 0;
+        for (size_t i = 0; text[i]; ++i) {
+            uint32_t value = text[i];
+            if (value >= 0xd800 && value <= 0xdbff && text[i + 1] >= 0xdc00 && text[i + 1] <= 0xdfff) {
+                value = 0x10000 + ((value - 0xd800) << 10) + text[++i] - 0xdc00;
+            } else if (value >= 0xd800 && value <= 0xdfff) value = 0xfffd;
+            unsigned count = value < 0x80 ? 1 : value < 0x800 ? 2 : value < 0x10000 ? 3 : 4;
+            if (pass) {
+                if (count == 1) output[pos] = (char)value;
+                else {
+                    static const unsigned char lead[] = {0, 0, 0xc0, 0xe0, 0xf0};
+                    for (unsigned j = count - 1; j; --j) {
+                        output[pos + j] = (char)(0x80 | (value & 63));
+                        value >>= 6;
+                    }
+                    output[pos] = (char)(lead[count] | value);
+                }
+            }
+            pos += count;
+        }
+        if (!pass) {
+            if (pos >= capacity) return false;
+            bytes = pos;
+        }
+    }
+    output[bytes] = 0;
+    return true;
+}
+
+static void field_step(UiField *field, int direction) {
+    if (field->type == UI_FIELD_CHECK) *field->value = !*field->value;
+    else if (field->type == UI_FIELD_NUMBER) {
+        int64_t value = (int64_t)*field->value + (int64_t)direction * field->step;
+        if (value < field->min) value = field->min;
+        if (value > field->max) value = field->max;
+        *field->value = (int)value;
+    } else if (field->type == UI_FIELD_CHOICE) {
+        int count = 0;
+        while (field->choices[count]) ++count;
+        if (count) *field->value = (*field->value + direction + count) % count;
+    }
+}
+
+static void field_edit(const char *title, UiField *field, UiCanvas *canvas) {
+    if (field->type == UI_FIELD_TEXT)
+        ui_input_text(title, field->label, field->text, field->text, field->capacity);
+    else if (field->type == UI_FIELD_LABEL) ui_message(title, field->label);
+    else if (field->type == UI_FIELD_CHECK) field_step(field, 1);
+    else if (field->type == UI_FIELD_CHOICE) {
+        unsigned count = 0;
+        while (field->choices[count]) ++count;
+        int choice = ui_menu(canvas, field->label, field->choices, count, (unsigned)*field->value);
+        if (choice >= 0) *field->value = choice;
+    } else {
+        char text[32], error[96];
+        snprintf(text, sizeof(text), "%d", *field->value);
+        if (!ui_input_text(title, field->label, text, text, sizeof(text))) return;
+        char *end;
+        errno = 0;
+        long value = strtol(text, &end, 10);
+        bool parsed = text != end;
+        while (isspace((unsigned char)*end)) ++end;
+        if (parsed && !*end && errno != ERANGE && value >= field->min && value <= field->max)
+            *field->value = (int)value;
+        else {
+            snprintf(error, sizeof(error), ui_text("Enter a value from %d to %d.",
+                "请输入 %d 至 %d 之间的数值。", "Saisissez une valeur entre %d et %d."),
+                field->min, field->max);
+            ui_message(title, error);
+        }
+    }
+}
+
+static unsigned field_rows(const UiField *field) {
+    return field && field->type != UI_FIELD_CHECK && field->type != UI_FIELD_LABEL ? 2 : 1;
+}
+
+bool ui_form(const char *title, UiField *fields, unsigned count) {
+    UiCanvas canvas;
+    unsigned mask = interrupt_mask(), selected = 0, first = 0;
+    bool saved = false;
+    restore_interrupts(mask | 0x80u);
+    if (!ui_canvas_open(&canvas)) { restore_interrupts(mask); return false; }
+    wait_no_key_pressed();
+    for (;;) {
+        ui_canvas_begin(&canvas);
+        ui_draw_header(canvas.gc, &ui_themes[0], title);
+        for (unsigned i = first, row = 0; i <= count; ++i) {
+            unsigned rows = field_rows(i < count ? &fields[i] : NULL);
+            if (row + rows > UI_VISIBLE_ROWS) break;
+            int y = UI_LIST_Y + (int)row * UI_ROW_HEIGHT;
+            row += rows;
+            if (i == count) {
+                ui_draw_row(canvas.gc, &ui_themes[0], y, ui_text("Save", "保存", "Enregistrer"), i == selected);
+                continue;
+            }
+            UiField *field = &fields[i];
+            char value[32];
+            const char *text = value;
+            if (field->type == UI_FIELD_LABEL) {
+                ui_draw_row(canvas.gc, &ui_themes[0], y, field->label, i == selected);
+                continue;
+            }
+            if (field->type == UI_FIELD_CHECK) {
+                ui_draw_checkbox(canvas.gc, &ui_themes[0], y, field->label, *field->value != 0, i == selected);
+                continue;
+            }
+            if (field->type == UI_FIELD_NUMBER) snprintf(value, sizeof(value), "%d", *field->value);
+            else if (field->type == UI_FIELD_TEXT) text = field->text;
+            else text = field->choices[*field->value];
+            ui_draw_field_row(canvas.gc, &ui_themes[0], y, field->label, text, i == selected);
+        }
+        ui_draw_footer(canvas.gc, &ui_themes[0],
+            ui_text("Arrows select/change Enter edit Tab save Esc back",
+                    "方向键选/改 Enter编辑 Tab保存 Esc返回",
+                    "Flèches choix/modif. Entrée éditer Tab sauver Esc retour"));
+        present(&canvas);
+        int key = input();
+        wait_no_key_pressed();
+        if (key == BACK) break;
+        if (key == SAVE || (key == ACCEPT && selected == count)) { saved = true; break; }
+        if (key == UP) selected = selected ? selected - 1 : count;
+        else if (key == DOWN) selected = selected == count ? 0 : selected + 1;
+        else if (selected < count) {
+            if (key == LEFT || key == RIGHT) field_step(&fields[selected], key == LEFT ? -1 : 1);
+            if (key == ACCEPT) field_edit(title, &fields[selected], &canvas);
+        }
+        if (selected < first) first = selected;
+        unsigned rows = 0;
+        for (unsigned i = first; i <= selected; ++i)
+            rows += field_rows(i < count ? &fields[i] : NULL);
+        while (rows > UI_VISIBLE_ROWS) {
+            rows -= field_rows(first < count ? &fields[first] : NULL);
+            ++first;
+        }
+    }
+    ui_canvas_close(&canvas);
+    restore_interrupts(mask);
+    return saved;
 }
 
 void ui_about(const char *program, const char *credits, const char *license) {
@@ -190,6 +491,5 @@ void ui_about(const char *program, const char *credits, const char *license) {
         ui_text("Alpha testing", "Alpha 测试", "Test alpha") : NKITS_STAGE;
     snprintf(text, sizeof(text), "%s %s (%s)\n%s\nCopyright (c) 2026 Ziyang-Bai\n%s\n%s",
         program, NKITS_VERSION, NKITS_COMMIT, stage, credits, license);
-    show_msgbox(ui_text("About", "关于", "À propos"), text);
-    wait_no_key_pressed();
+    ui_message(ui_text("About", "关于", "À propos"), text);
 }

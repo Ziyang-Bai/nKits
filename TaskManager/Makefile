@@ -27,7 +27,7 @@ endif
 .PHONY: all clean host-test native-test FORCE
 all: $(TARGET).tns
 
-build/src/ui.o: ../version.h FORCE
+build/src/ui.o build/common/ui.o: ../version.h FORCE
 
 build/src/%.o: src/%.c
 	mkdir -p $(dir $@)
@@ -52,9 +52,9 @@ build/test_tasks: tests/test_tasks.c src/tasks.c src/tasks.h
 host-test: build/test_tasks
 	./build/test_tasks
 
-build/test_interrupts.elf: tests/test_interrupts.c src/tasks.h build/src/native.o build/src/tasks.o
+build/test_interrupts.elf: tests/test_interrupts.c src/tasks.h build/src/native.o build/src/tasks.o build/common/ui.o build/common/draw.o
 	$(GCC) $(CPPFLAGS) $(CFLAGS) -c $< -o build/test_interrupts.o
-	$(LD) build/test_interrupts.o build/src/native.o build/src/tasks.o -o $@ -Wl,--gc-sections
+	$(LD) build/test_interrupts.o build/src/native.o build/src/tasks.o build/common/ui.o build/common/draw.o -o $@ -Wl,--gc-sections
 
 build/test_interrupts.tns: build/test_interrupts.elf
 	$(GENZEHN) --input $< --output $@.zehn --name "TaskManager IRQ test" --240x320-support true --uses-lcd-blit true

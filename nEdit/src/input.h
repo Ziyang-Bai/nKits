@@ -30,7 +30,11 @@ typedef enum {
     INPUT_SYMBOLS,
     INPUT_MENU,
     INPUT_EXIT,
-    INPUT_CHARACTER
+    INPUT_CHARACTER,
+    INPUT_IME_NEXT,
+    INPUT_SETTINGS,
+    INPUT_REOPEN_ENCODING,
+    INPUT_SAVE_ENCODING
 } InputAction;
 
 typedef struct {

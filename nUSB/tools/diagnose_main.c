@@ -3,6 +3,7 @@
 #include "resident_build.h"
 #include "ui.h"
 #include "common/draw.h"
+#include "common/ui.h"
 #include "input.h"
 
 #include <libndls.h>
@@ -24,13 +25,13 @@ static void clear(void) {
 }
 
 static void present(void) {
-    gui_gc_finish(graphics);
+    ui_gc_finish(graphics);
     gui_gc_blit_to_screen(graphics);
     ui_present(&ui);
 }
 
 static void text(int y, const char *line) {
-    ui_draw_text(graphics, line, 8, y, Regular10, ui_themes[0].fg);
+    ui_draw_text_clipped(graphics, line, 8, y, 304, Regular10, ui_themes[0].fg);
 }
 
 bool diagnose_cancelled(void) {
@@ -116,7 +117,7 @@ int main(void) {
     uint32_t marker = is_cx2 ? *(volatile uint32_t *)0x10000020u : 0;
     if (!is_cx2 || (marker != 0x1042aee0u && marker != 0x10429ec0u) ||
         nl_ndless_rev() < 2022) {
-        show_msgbox("nUSB diagnostics", "Requires CX II / CX II CAS, OS 6.4.0.74 and Ndless r2022 or newer.");
+        ui_message("nUSB diagnostics", "Requires CX II / CX II CAS, OS 6.4.0.74 and Ndless r2022 or newer.");
         return 1;
     }
     screen_ready = ui_init(&ui);
@@ -125,8 +126,8 @@ int main(void) {
     if (!confirm()) { ui_destroy(&ui); return 0; }
     FILE *report = report_open(path);
     if (!report) {
+        ui_message("nUSB diagnostics", "Cannot create the internal report. Free internal storage and retry.");
         ui_destroy(&ui);
-        show_msgbox("nUSB diagnostics", "Cannot create the internal report. Free internal storage and retry.");
         return 1;
     }
     fprintf(report, "nUSB automatic diagnostics 1\nos=%08lx\nndless=%lu\ndiagnostic_build=%s\n"
@@ -178,15 +179,15 @@ int main(void) {
     if (fclose(report)) saved = false;
     TCT_Local_Control_Interrupts(mask);
     wait_no_key_pressed();
-    ui_destroy(&ui);
-    screen_ready = false;
     snprintf(message, sizeof(message), "%s\nPass: %u  Fail: %u  Skip: %u\n%s%s\n%s\n%s%s",
              saved ? "Finished. Send this report:" : "Report write failed:",
              summary.passed, summary.failed, summary.skipped,
              summary.stopped ? "Stopped safely. " : "", error ? "See prerequisite in report." : "",
              path, summary.leftovers ? "Scratch files are listed in the report.\n" : "",
              restart ? "Restart before running the original nUSB." : "Original USB transport restored.");
-    show_msgbox("nUSB diagnostic result", message);
+    ui_message("nUSB diagnostic result", message);
+    ui_destroy(&ui);
+    screen_ready = false;
     int result = !saved || error || summary.failed || summary.stopped;
     if (publisher) _exit(result);
     return result;

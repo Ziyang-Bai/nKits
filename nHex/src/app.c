@@ -1,6 +1,7 @@
 #include "app.h"
 
 #include "input.h"
+#include "../../common/error.h"
 
 #include <libndls.h>
 #include <ctype.h>
@@ -11,6 +12,46 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define L(en, zh) ui_text(en, zh, en)
+
+static const char *buffer_error(const FileBuffer *buffer) {
+    static const ErrorText messages[] = {
+        {"dirty page index is too large", "已修改页面索引过大"},
+        {"out of memory indexing dirty pages", "建立修改页面索引的内存不足"},
+        {"journal seek failed: ", "定位日志失败："},
+        {"journal position failed: ", "获取日志位置失败："},
+        {"journal flush failed: ", "刷新日志失败："},
+        {"path is too long for journal", "日志路径过长"},
+        {"cannot create journal: ", "无法创建日志："},
+        {"cannot determine file size: ", "无法获取文件大小："},
+        {"read offset is outside file", "读取偏移超出文件"},
+        {"read range is outside file", "读取范围超出文件"},
+        {"write offset is outside file", "写入偏移超出文件"},
+        {"new size cannot be smaller than current size", "新大小不能小于当前大小"},
+        {"backup already exists; recover or remove ", "备份已存在，请先恢复或删除："},
+        {"saved file cannot be reopened: ", "保存后无法重新打开文件："},
+        {"save path is empty or too long", "保存路径为空或过长"},
+        {"temporary file flush failed: ", "刷新临时文件失败："},
+        {"temporary file close failed: ", "关闭临时文件失败："},
+        {"read failed", "读取失败"},
+        {"offset is outside SDK range", "偏移超出 SDK 范围"},
+        {"seek failed: ", "定位失败："},
+    };
+    static const ErrorText operations[] = {
+        {"backup ", "备份："},
+        {"install ", "安装新文件："},
+        {"restore ", "恢复原文件："},
+        {"journal ", "日志："},
+        {"source ", "源文件："},
+        {"temporary file ", "临时文件："},
+    };
+    static char text[3 * NHEX_ERROR_MAX];
+    const char *error = file_buffer_error(buffer);
+    if (ui_language() != UI_CHINESE) return error;
+    return error_translate(error, messages, sizeof(messages) / sizeof(messages[0]),
+                           operations, sizeof(operations) / sizeof(operations[0]), text, sizeof(text));
+}
+
 static void set_status(App *app, const char *format, ...) {
     va_list args;
     va_start(args, format);
@@ -20,15 +61,15 @@ static void set_status(App *app, const char *format, ...) {
 
 static bool save_file(App *app) {
     if (!file_buffer_modified(&app->buffer)) {
-        set_status(app, "No changes");
+        set_status(app, L("No changes", "没有更改"));
         return true;
     }
     if (!file_buffer_save(&app->buffer)) {
-        ui_message("Save failed", file_buffer_error(&app->buffer));
-        set_status(app, "Save failed");
+        ui_message(L("Save failed", "保存失败"), buffer_error(&app->buffer));
+        set_status(app, L("Save failed", "保存失败"));
         return false;
     }
-    set_status(app, "Saved");
+    set_status(app, L("Saved", "已保存"));
     return true;
 }
 
@@ -55,11 +96,11 @@ static bool open_file(App *app, const char *path, bool check_dirty) {
     }
     candidate = (FileBuffer *)malloc(sizeof(*candidate));
     if (!candidate) {
-        ui_message("Open failed", "Not enough memory for page cache");
+        ui_message(L("Open failed", "打开失败"), L("Not enough memory for page cache", "页面缓存内存不足"));
         return false;
     }
     if (!file_buffer_open(candidate, path)) {
-        ui_message("Open failed", file_buffer_error(candidate));
+        ui_message(L("Open failed", "打开失败"), buffer_error(candidate));
         free(candidate);
         return false;
     }
@@ -70,7 +111,7 @@ static bool open_file(App *app, const char *path, bool check_dirty) {
     free(candidate);
     app->file_open = true;
     editor_init(&app->editor, &app->buffer);
-    set_status(app, "Opened %.70s", path);
+    set_status(app, L("Opened %.70s", "已打开 %.70s"), path);
     return true;
 }
 
@@ -101,28 +142,28 @@ static bool create_file(App *app, const char *path, bool check_dirty) {
     uint64_t initial_size;
     if (!path || !path[0]) return false;
     if (check_dirty && !resolve_dirty(app)) return false;
-    size_text = ui_prompt("nHex - New File", "Initial size (decimal or 0x)", "0");
+    size_text = ui_prompt(L("nHex - New File", "nHex - 新建文件"), L("Initial size (decimal or 0x)", "初始大小（十进制或 0x）"), "0");
     if (!size_text) return false;
     if (!parse_file_size(size_text, &initial_size)) {
         free(size_text);
-        ui_message("Create failed", "Initial size is invalid");
+        ui_message(L("Create failed", "创建失败"), L("Initial size is invalid", "初始大小无效"));
         return false;
     }
     free(size_text);
     candidate = (FileBuffer *)malloc(sizeof(*candidate));
     if (!candidate) {
-        ui_message("Create failed", "Not enough memory for page cache");
+        ui_message(L("Create failed", "创建失败"), L("Not enough memory for page cache", "页面缓存内存不足"));
         return false;
     }
     if (!file_buffer_create(candidate, path)) {
-        ui_message("Create failed", file_buffer_error(candidate));
+        ui_message(L("Create failed", "创建失败"), buffer_error(candidate));
         file_buffer_close(candidate);
         free(candidate);
         return false;
     }
     if (initial_size && (!file_buffer_extend(candidate, initial_size) ||
                          !file_buffer_save(candidate))) {
-        ui_message("Create failed", file_buffer_error(candidate));
+        ui_message(L("Create failed", "创建失败"), buffer_error(candidate));
         file_buffer_close(candidate);
         remove(path);
         free(candidate);
@@ -133,7 +174,7 @@ static bool create_file(App *app, const char *path, bool check_dirty) {
     free(candidate);
     app->file_open = true;
     editor_init(&app->editor, &app->buffer);
-    set_status(app, "Created %.69s", path);
+    set_status(app, L("Created %.69s", "已创建 %.69s"), path);
     return true;
 }
 
@@ -149,15 +190,15 @@ static void prompt_open(App *app) {
 }
 
 static void prompt_save_as(App *app) {
-    char *path = ui_prompt("nHex - Save As", "Destination path", file_buffer_path(&app->buffer));
+    char *path = ui_prompt(L("nHex - Save As", "nHex - 另存为"), L("Destination path", "目标路径"), file_buffer_path(&app->buffer));
     if (!path) {
         return;
     }
     if (!file_buffer_save_as(&app->buffer, path)) {
-        ui_message("Save As failed", file_buffer_error(&app->buffer));
-        set_status(app, "Save As failed");
+        ui_message(L("Save As failed", "另存失败"), buffer_error(&app->buffer));
+        set_status(app, L("Save As failed", "另存失败"));
     } else {
-        set_status(app, "Saved as %.65s", path);
+        set_status(app, L("Saved as %.65s", "已另存为 %.65s"), path);
     }
     free(path);
 }
@@ -166,7 +207,7 @@ static void prompt_new(App *app) {
     char suggested[NHEX_PATH_MAX];
     char *path;
     snprintf(suggested, sizeof(suggested), "%s/new.bin", get_documents_dir());
-    path = ui_prompt("nHex - New File", "New file path", suggested);
+    path = ui_prompt(L("nHex - New File", "nHex - 新建文件"), L("New file path", "新文件路径"), suggested);
     if (!path) return;
     create_file(app, path, true);
     free(path);
@@ -178,21 +219,21 @@ static void prompt_extend(App *app) {
     uint64_t new_size;
     uint64_t old_size = file_buffer_size(&app->buffer);
     snprintf(initial, sizeof(initial), "%llu", (unsigned long long)old_size);
-    text = ui_prompt("nHex - Extend", "New size (decimal or 0x)", initial);
+    text = ui_prompt(L("nHex - Extend", "nHex - 扩展文件"), L("New size (decimal or 0x)", "新大小（十进制或 0x）"), initial);
     if (!text) return;
     if (!parse_file_size(text, &new_size) || new_size < old_size) {
-        ui_message("Extend failed", "New size must be at least the current size");
-        set_status(app, "Extend rejected");
+        ui_message(L("Extend failed", "扩展失败"), L("New size must be at least the current size", "新大小不能小于当前大小"));
+        set_status(app, L("Extend rejected", "扩展失败"));
     } else if (!file_buffer_extend(&app->buffer, new_size)) {
-        ui_message("Extend failed", file_buffer_error(&app->buffer));
-        set_status(app, "Extend failed");
+        ui_message(L("Extend failed", "扩展失败"), buffer_error(&app->buffer));
+        set_status(app, L("Extend failed", "扩展失败"));
     } else {
         if (new_size > old_size) {
             app->editor.cursor_offset = old_size;
             app->editor.high_nibble = true;
             editor_ensure_visible(&app->editor);
         }
-        set_status(app, "Size extended to %llu", (unsigned long long)new_size);
+        set_status(app, L("Size extended to %llu", "文件已扩展至 %llu 字节"), (unsigned long long)new_size);
     }
     free(text);
 }
@@ -201,15 +242,15 @@ static void prompt_goto(App *app) {
     char initial[32];
     char *expression;
     snprintf(initial, sizeof(initial), "0x%llX", (unsigned long long)app->editor.cursor_offset);
-    expression = ui_prompt("nHex - Go To", "Offset (absolute or +/-relative)", initial);
+    expression = ui_prompt(L("nHex - Go To", "nHex - 跳转"), L("Offset (absolute or +/-relative)", "偏移（绝对值或 +/-相对值）"), initial);
     if (!expression) {
         return;
     }
     if (!editor_go_to(&app->editor, expression)) {
-        ui_message("Invalid offset", "Offset is malformed or outside the file");
-        set_status(app, "Go To rejected");
+        ui_message(L("Invalid offset", "偏移无效"), L("Offset is malformed or outside the file", "偏移格式错误或超出文件范围"));
+        set_status(app, L("Go To rejected", "跳转失败"));
     } else {
-        set_status(app, "Moved to 0x%llX", (unsigned long long)app->editor.cursor_offset);
+        set_status(app, L("Moved to 0x%llX", "已跳至 0x%llX"), (unsigned long long)app->editor.cursor_offset);
     }
     free(expression);
 }
@@ -222,7 +263,7 @@ static void reload_file(App *app) {
     strncpy(path, file_buffer_path(&app->buffer), sizeof(path) - 1);
     path[sizeof(path) - 1] = '\0';
     if (open_file(app, path, false)) {
-        set_status(app, "Reloaded");
+        set_status(app, L("Reloaded", "已重新载入"));
     }
 }
 
@@ -238,7 +279,7 @@ static void handle_character(App *app, uint8_t character) {
     if (app->editor.mode == EDIT_MODE_HEX) {
         int nibble = hex_nibble(character);
         if (nibble < 0) {
-            set_status(app, "HEX accepts 0-9 and A-F");
+            set_status(app, L("HEX accepts 0-9 and A-F", "十六进制仅接受 0-9、A-F"));
             return;
         }
         ok = editor_input_hex(&app->editor, nibble);
@@ -246,7 +287,7 @@ static void handle_character(App *app, uint8_t character) {
         ok = editor_input_ascii(&app->editor, character);
     }
     if (!ok) {
-        set_status(app, "%s", file_buffer_error(&app->buffer));
+        set_status(app, "%s", buffer_error(&app->buffer));
     } else {
         app->status[0] = '\0';
     }
@@ -270,7 +311,7 @@ static void handle_event(App *app, InputEvent event) {
         case INPUT_END: editor_move(&app->editor, EDIT_MOVE_END); break;
         case INPUT_TOGGLE_MODE:
             editor_toggle_mode(&app->editor);
-            set_status(app, "%s mode", app->editor.mode == EDIT_MODE_HEX ? "HEX" : "ASCII");
+            set_status(app, L("%s mode", "%s 模式"), app->editor.mode == EDIT_MODE_HEX ? "HEX" : "ASCII");
             break;
         case INPUT_GOTO: prompt_goto(app); break;
         case INPUT_NEW: prompt_new(app); break;

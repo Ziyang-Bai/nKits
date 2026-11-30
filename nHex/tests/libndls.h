@@ -47,5 +47,7 @@ TEST_KEY(KEY_NSPIRE_DEL, 63);
 bool isKeyPressed(const t_key *key);
 bool any_key_pressed(void);
 void msleep(unsigned milliseconds);
+void wait_no_key_pressed(void);
+const char *get_documents_dir(void);
 
 #endif

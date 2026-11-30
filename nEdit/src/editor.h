@@ -8,7 +8,6 @@
 #include <stdint.h>
 
 #define NEDIT_VISIBLE_ROWS 18u
-#define NEDIT_VISIBLE_COLUMNS 45u
 #define NEDIT_TAB_WIDTH 4u
 
 typedef enum {
@@ -28,10 +27,8 @@ typedef struct {
     TextBuffer *buffer;
     size_t cursor_offset;
     size_t top_offset;
-    size_t left_column;
     size_t preferred_column;
     unsigned visible_rows;
-    unsigned visible_columns;
 } Editor;
 
 void editor_init(Editor *editor, TextBuffer *buffer);

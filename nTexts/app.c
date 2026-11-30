@@ -26,6 +26,7 @@ int ntexts_app_main(int argc, char **argv) {
     app_log("startup", "lcd_type selected=%d", (int)screen_type);
     lcd_init(screen_type);
     gc = gui_gc_global_GC();
+    gui_gc_setRegion(gc, 0, 0, UI_WIDTH, UI_HEIGHT, 0, 0, UI_WIDTH, UI_HEIGHT);
     debug_set_runtime(gc, &app, screen_type);
     app_log("startup", "graphics ready gc=%p", gc);
     if (!storage_init(data_dir, sizeof(data_dir))) {

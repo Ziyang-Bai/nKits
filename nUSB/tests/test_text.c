@@ -42,34 +42,29 @@ static void test_next(void) {
     }
 }
 
-static void test_utf16(void) {
-    static const char text[] = "A\xe8\xb5\x84\xf0\x9f\x98\x80" "B";
-    static const uint16_t expected[] = {'A', 0x8d44, 0xd83d, 0xde00, 'B', 0};
-    static const size_t lengths[] = {0, 0, 1, 2, 2, 4, 5, 5};
-    uint16_t out[8];
-    size_t capacity, i, used;
-    CHECK(text_utf16(text, NULL, 0) == 0);
-    for (capacity = 0; capacity <= 7; ++capacity) {
-        for (i = 0; i < 8; ++i) out[i] = 0x1234;
-        used = text_utf16(text, out, capacity);
-        CHECK(used == lengths[capacity]);
-        CHECK(!memcmp(out, expected, used * sizeof(*out)));
-        if (capacity) CHECK(out[used] == 0);
-        CHECK(out[capacity] == 0x1234);
+static void test_put_utf16(void) {
+    static const struct {
+        uint32_t scalar;
+        uint16_t first, second;
+        size_t count;
+    } cases[] = {
+        {0, 0, 0, 1}, {0x7f, 0x7f, 0, 1},
+        {0x8d44, 0x8d44, 0, 1}, {0xffff, 0xffff, 0, 1},
+        {0x10000, 0xd800, 0xdc00, 2}, {0x1f600, 0xd83d, 0xde00, 2},
+        {0x10ffff, 0xdbff, 0xdfff, 2}
+    };
+    for (size_t i = 0; i < sizeof(cases) / sizeof(*cases); ++i) {
+        uint16_t out[3] = {0x1234, 0x1234, 0x1234};
+        CHECK(text_put_utf16(cases[i].scalar, out) == cases[i].count);
+        CHECK(out[0] == cases[i].first);
+        if (cases[i].count == 2) CHECK(out[1] == cases[i].second);
+        CHECK(out[cases[i].count] == 0x1234);
     }
-    CHECK(text_utf16("\xf0\x90\x80\x80", out, 2) == 0 && out[0] == 0);
-    CHECK(text_utf16("\xf0\x90\x80\x80", out, 3) == 2);
-    CHECK(out[0] == 0xd800 && out[1] == 0xdc00 && out[2] == 0);
-    CHECK(text_utf16("\xf4\x8f\xbf\xbf", out, 3) == 2);
-    CHECK(out[0] == 0xdbff && out[1] == 0xdfff && out[2] == 0);
-    CHECK(text_utf16("\xe2\x82" "A", out, 8) == 3);
-    CHECK(out[0] == 0xfffd && out[1] == 0xfffd && out[2] == 'A' && out[3] == 0);
-    CHECK(text_utf16("", out, 8) == 0 && out[0] == 0);
 }
 
 int main(void) {
     test_next();
-    test_utf16();
+    test_put_utf16();
     puts("text tests passed");
     return 0;
 }

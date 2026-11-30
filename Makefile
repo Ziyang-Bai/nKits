@@ -9,6 +9,7 @@ STAGE ?= Alpha Testing
 all:
 	$(MAKE) -C nHex VERSION="$(VERSION)" COMMIT="$(COMMIT)" STAGE="$(STAGE)"
 	$(MAKE) -C nEdit VERSION="$(VERSION)" COMMIT="$(COMMIT)" STAGE="$(STAGE)"
+	$(MAKE) -C nEdit/pinyin VERSION="$(VERSION)" COMMIT="$(COMMIT)" STAGE="$(STAGE)"
 	$(MAKE) -C nUSB VERSION="$(VERSION)" COMMIT="$(COMMIT)" STAGE="$(STAGE)"
 	$(MAKE) -C nUSB/tools VERSION="$(VERSION)" COMMIT="$(COMMIT)" STAGE="$(STAGE)"
 	$(MAKE) -C nClock VERSION="$(VERSION)" COMMIT="$(COMMIT)" STAGE="$(STAGE)"
@@ -26,10 +27,36 @@ build/test_draw: common/tests/test_draw.c common/tests/ngc.h common/draw.c commo
 	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -Icommon/tests -Icommon \
 		common/tests/test_draw.c common/draw.c -o $@
 
-test: build/test_draw
+build/test_association: common/tests/test_association.c common/tests/association/libndls.h common/tests/ngc.h common/association.c common/association.h common/ui.h common/draw.h common/language.h
+	mkdir -p build
+	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -Icommon/tests/association -Icommon/tests -Icommon \
+		common/tests/test_association.c common/association.c -o $@
+
+build/test_browser: common/tests/test_browser.c common/browser.c common/browser.h
+	mkdir -p build
+	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Icommon \
+		common/tests/test_browser.c common/browser.c -o $@
+
+build/test_error: common/tests/test_error.c common/error.c common/error.h
+	mkdir -p build
+	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -Icommon \
+		common/tests/test_error.c common/error.c -o $@
+
+build/test_canvas: common/tests/test_canvas.c common/tests/canvas/ui.c common/tests/canvas/ngc.h common/tests/canvas/libndls.h common/ui.c common/ui.h common/draw.c common/draw.h common/language.h common/resident.h ThemeEditor/src/ui.c ThemeEditor/src/ui.h version.h
+	mkdir -p build
+	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+		-Icommon/tests/canvas -I. -Icommon common/tests/test_canvas.c common/tests/canvas/ui.c \
+		ThemeEditor/src/ui.c common/draw.c -Wl,--gc-sections -o $@
+
+test: build/test_draw build/test_association build/test_browser build/test_error build/test_canvas
 	./build/test_draw
+	./build/test_association
+	./build/test_browser
+	./build/test_error
+	./build/test_canvas
 	$(MAKE) -C nHex host-test
 	$(MAKE) -C nEdit host-test
+	$(MAKE) -C nEdit/pinyin host-test
 	$(MAKE) -C nUSB host-test
 	$(MAKE) -C nUSB/tools host-test
 	$(MAKE) -C nClock host-test
@@ -44,6 +71,7 @@ clean:
 	$(MAKE) -C nHex clean
 	$(MAKE) -C nEdit clean
 	$(MAKE) -C nUSB/tools clean
+	$(MAKE) -C nEdit/pinyin clean
 	$(MAKE) -C nUSB clean
 	$(MAKE) -C nClock clean
 	$(MAKE) -C nCapture clean
@@ -53,4 +81,4 @@ clean:
 	$(MAKE) -C TaskManager clean
 	$(MAKE) -C nTexts clean
 	$(MAKE) -C nSee clean
-	rm -f build/test_draw
+	rm -f build/test_draw build/test_association build/test_browser build/test_error build/test_canvas

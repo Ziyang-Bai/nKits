@@ -17,7 +17,7 @@
 
 #define L(en, zh, fr) ui_text(en, zh, fr)
 #define PATH_SIZE 1024
-#define VISIBLE_ROWS 8
+#define VISIBLE_ROWS (UI_VISIBLE_ROWS - 1)
 #define VIEW_TOP 30
 #define VIEW_HEIGHT 178
 
@@ -172,24 +172,27 @@ static void page(App *app, const char *heading, const char *const *lines, unsign
     unsigned first = 0;
     wait_no_key_pressed();
     for (;;) {
-        int y = 30;
-        unsigned end = first;
+        int y = UI_LIST_Y;
+        unsigned skip = first, end = 0;
+        bool more = false;
         ui_canvas_begin(&app->canvas);
         ui_draw_header(app->canvas.gc, theme, heading);
-        while (end < count && y < 195) {
-            int height = ui_line_height(app->canvas.gc, Regular10);
-            uint16_t text[UI_LINE_UNITS];
-            int units = ui_utf8_to_u16(lines[end], text, UI_LINE_UNITS), width = 0, rows = 1;
-            for (int i = 0; i < units; ++i) {
-                int advance = gui_gc_getCharWidth(app->canvas.gc, Regular10, text[i]);
-                if (width + advance > 304) { ++rows; width = 0; }
-                width += advance;
-            }
-            if (end > first && y + rows * height > 208) break;
-            y = ui_draw_wrapped(app->canvas.gc, lines[end++], 8, y, 304, Regular10, theme->fg) + 6;
+        int height = ui_line_height(app->canvas.gc, Regular10);
+        int remaining = (UI_FOOTER_Y - UI_LIST_Y - 4) / height;
+        while (end < count && remaining > 0) {
+            unsigned rows = ui_draw_paragraph(app->canvas.gc, lines[end++], 8, y, 304,
+                remaining * height, Regular10, theme->fg, skip);
+            if (skip >= rows) { skip -= rows; continue; }
+            unsigned shown = rows - skip;
+            if (shown > (unsigned)remaining) shown = (unsigned)remaining;
+            more = shown < rows - skip;
+            skip = 0;
+            y += (int)shown * height;
+            remaining -= (int)shown;
         }
+        more = more || end < count;
         ui_draw_footer(app->canvas.gc, theme,
-            L("Up/Down: scroll  Esc/Enter: back", "上下滚动  Esc/Enter 返回", "Haut/Bas : défiler  Échap/Entrée : retour"));
+            L("Up/Down: scroll Esc/Enter: back", "上下滚动 Esc/Enter 返回", "Haut/Bas : défiler Esc/Entrée : retour"));
         ui_canvas_end(&app->canvas);
         present(app);
         for (;;) {
@@ -197,7 +200,7 @@ static void page(App *app, const char *heading, const char *const *lines, unsign
                 wait_no_key_pressed();
                 return;
             }
-            if (isKeyPressed(KEY_NSPIRE_DOWN) && end < count) {
+            if (isKeyPressed(KEY_NSPIRE_DOWN) && more) {
                 ++first;
                 wait_no_key_pressed();
                 break;
@@ -242,9 +245,9 @@ static void about(App *app) {
     const char *lines[] = {
         "nSee " NKITS_VERSION " (" NKITS_COMMIT ")",
         NKITS_STAGE,
-        "Original mViewer_CX 4.5.1",
+        L("Original mViewer_CX 4.5.1", "原版 mViewer_CX 4.5.1", "Original mViewer_CX 4.5.1"),
         "Copyright (c) 2013-2019 Xavier Andréani, JayTe, Excale",
-        "nKits port: Copyright (c) 2026 Ziyang-Bai",
+        L("nKits port: Copyright (c) 2026 Ziyang-Bai", "nKits 移植：Copyright (c) 2026 Ziyang-Bai", "nKits port: Copyright (c) 2026 Ziyang-Bai"),
         "GPL v3",
         L("This is free software, without any warranty. See LICENSE for the GNU General Public License version 3.",
           "本程序是自由软件，不提供任何担保。GNU 通用公共许可证第 3 版详见 LICENSE。",
@@ -336,7 +339,7 @@ static void draw_image(App *app, const Image *image, View *view, const char *pat
         char status[128];
         ui_draw_header(app->canvas.gc, theme, title);
         ui_fill(app->canvas.gc, 0, 0, UI_WIDTH, VIEW_TOP, theme->bg);
-        ui_canvas_text(&app->canvas, 8, 10, 304, base_name(path), theme->fg);
+        ui_draw_row_text(app->canvas.gc, base_name(path), 8, 6, 304, Regular10, theme->fg);
         snprintf(status, sizeof(status), "%u%%  %d x %d  %s", (unsigned)(100.0f / view->zoom + 0.5f),
             image->width, image->height, L("Menu: actions", "Menu：操作", "Menu : actions"));
         ui_draw_footer(app->canvas.gc, theme, status);
@@ -467,7 +470,15 @@ static bool open_image(App *app, const char *path, bool previous, bool next, int
     ui_canvas_end(&app->canvas);
     present(app);
     if (!image_load(&image, path, &error)) {
-        notice(app, error ? ui_error(error) : L("Cannot open image.", "无法打开图片。", "Impossible d'ouvrir l'image."));
+        if (error && !strcmp(error, "Not enough memory"))
+            error = L("Not enough memory", "内存不足。", "Mémoire insuffisante.");
+        else if (error && !strcmp(error, "Cannot open image"))
+            error = L("Cannot open image", "无法打开图片。", "Impossible d'ouvrir l'image.");
+        else if (error && !strcmp(error, "Invalid or truncated image"))
+            error = L("Invalid or truncated image", "图片无效或不完整。", "Image invalide ou tronquée.");
+        else if (error && !strcmp(error, "Unsupported image format"))
+            error = L("Unsupported image format", "不支持的图片格式。", "Format d'image non pris en charge.");
+        notice(app, error ? error : L("Cannot open image.", "无法打开图片。", "Impossible d'ouvrir l'image."));
         return false;
     }
     save_last(app, path);
@@ -541,25 +552,25 @@ static void browser(App *app) {
         if (app->selected >= app->top + VISIBLE_ROWS) app->top = app->selected - VISIBLE_ROWS + 1;
         ui_canvas_begin(&app->canvas);
         ui_draw_header(app->canvas.gc, theme, title);
-        ui_canvas_text(&app->canvas, 70, 11, 242, app->directory, theme->muted);
+        ui_draw_row_text(app->canvas.gc, app->directory, 70, 6, 242, Regular10, theme->muted);
         for (size_t row = 0; row < VISIBLE_ROWS && app->top + row < count; ++row) {
             size_t item = app->top + row;
-            char label[280];
-            if (parent && !item) snprintf(label, sizeof(label), "[..] %s", L("Parent folder", "上级文件夹", "Dossier parent"));
+            if (parent && !item)
+                ui_draw_file_row(app->canvas.gc, theme, UI_LIST_Y + row * UI_ROW_HEIGHT,
+                    L("Parent folder", "上级文件夹", "Dossier parent"), true, item == app->selected);
             else {
                 Entry *entry = &app->entries[item - parent];
-                snprintf(label, sizeof(label), "%s%s", entry->directory ? "[+] " : "", entry->name);
+                ui_draw_file_row(app->canvas.gc, theme, UI_LIST_Y + row * UI_ROW_HEIGHT,
+                    entry->name, entry->directory, item == app->selected);
             }
-            gui_gc_clipRect(app->canvas.gc, 0, 0, 312, 240, GC_CRO_SET);
-            ui_draw_row(app->canvas.gc, theme, 30 + row * 20, label, item == app->selected);
-            gui_gc_clipRect(app->canvas.gc, 0, 0, UI_WIDTH, UI_HEIGHT, GC_CRO_SET);
         }
         if (!app->count && !app->folder_error)
             ui_draw_wrapped(app->canvas.gc, L("No images in this folder.", "此文件夹没有图片。", "Aucune image dans ce dossier."), 10, parent ? 55 : 35, 300, Regular10, theme->muted);
         if (app->folder_error)
-            ui_draw_text(app->canvas.gc, app->folder_error, 8, 194, Regular9, theme->accent);
+            ui_draw_row_text(app->canvas.gc, app->folder_error, 8, UI_FOOTER_Y - UI_ROW_HEIGHT,
+                UI_WIDTH - 16, Regular9, theme->accent);
         ui_draw_footer(app->canvas.gc, theme,
-            L("Enter: open  Esc: up/back  Menu: actions", "Enter 打开  Esc 上级/返回  Menu 操作", "Entrée : ouvrir  Échap : retour  Menu : actions"));
+            L("Enter: open Esc: up Menu: actions", "Enter 打开 Esc 返回 Menu 操作", "Entrée : ouvrir Échap : retour Menu"));
         ui_canvas_end(&app->canvas);
         present(app);
         for (;;) {

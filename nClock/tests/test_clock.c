@@ -192,7 +192,7 @@ static bool test_upgrade(void) {
     seal(old, sizeof(old));
     CHECK(clock_decode(&loaded, 10010, old, sizeof(old)));
     CHECK(loaded.hour12 && loaded.seconds && loaded.visible && loaded.countdown);
-    CHECK(loaded.x == 320 - CLOCK_WIDTH && loaded.y == 229);
+    CHECK(loaded.x == 252 && loaded.y == 229);
     CHECK(clock_time(&loaded, 10010) == 11010);
     CHECK(clock_remaining(&loaded, 10010) == 50);
     CHECK(loaded.timeout == 180 && loaded.check_time && !loaded.reboot);
@@ -207,23 +207,29 @@ static bool test_upgrade(void) {
 static bool test_framebuffer(void) {
     static uint16_t storage[320 * 240 + 2], snapshot[320 * 240];
     Clock clock;
-    unsigned i, x, y, painted;
+    unsigned i, x, y, left, top, width;
     clock_defaults(&clock);
-    clock.hour12 = true;
-    clock.x = 320 - CLOCK_WIDTH;
+    CHECK(clock.x == 270 && clock.y == 0);
+    clock.x = 319;
     clock.y = 229;
-    for (i = 0; i < sizeof(storage) / sizeof(storage[0]); ++i) storage[i] = 0x1234;
-    clock_draw(&clock, 86399, storage + 1);
-    CHECK(storage[0] == 0x1234 && storage[320 * 240 + 1] == 0x1234);
-    painted = 0;
-    for (y = 0; y < 240; ++y) {
-        for (x = 0; x < 320; ++x) {
-            uint16_t pixel = storage[1 + y * 320 + x];
-            if (x < 320 - CLOCK_WIDTH || y < 229) CHECK(pixel == 0x1234);
-            else { CHECK(pixel == 0 || pixel == 0xffff); ++painted; }
-        }
+    for (unsigned format = 0; format < 6; ++format) {
+        static const unsigned widths[] = {32, 50, 50, 68, 68, 92};
+        clock.hour12 = (format & 2) != 0;
+        clock.seconds = (format & 1) != 0;
+        clock.countdown = false;
+        if (format >= 4) CHECK(clock_start(&clock, 0, format == 4 ? 86400 : UINT32_MAX));
+        clock_bounds(&clock, 0, &left, &top, &width);
+        CHECK(width == widths[format] && left == 320 - width && top == 229);
+        for (i = 0; i < sizeof(storage) / sizeof(storage[0]); ++i) storage[i] = 0x1234;
+        clock_draw(&clock, 0, storage + 1);
+        CHECK(storage[0] == 0x1234 && storage[320 * 240 + 1] == 0x1234);
+        for (y = 0; y < 240; ++y)
+            for (x = 0; x < 320; ++x) {
+                uint16_t pixel = storage[1 + y * 320 + x];
+                if (x < left || y < top) CHECK(pixel == 0x1234);
+                else CHECK(pixel == 0 || pixel == 0xffff);
+            }
     }
-    CHECK(painted == CLOCK_WIDTH * CLOCK_HEIGHT);
     memcpy(snapshot, storage + 1, sizeof(snapshot));
     clock.visible = false;
     CHECK(clock_start(&clock, 0, 1));
@@ -235,11 +241,18 @@ static bool test_framebuffer(void) {
     clock.y = UINT32_MAX;
     clock_draw(&clock, 1, storage + 1);
     CHECK(storage[0] == 0x1234 && storage[320 * 240 + 1] == 0x1234);
-    clock_move(&clock, -INT32_MAX, -INT32_MAX);
+    clock_move(&clock, 1, -INT32_MAX, -INT32_MAX);
     CHECK(clock.x == 0 && clock.y == 0);
-    clock_move(&clock, 400, 400);
-    CHECK(clock.x == 320 - CLOCK_WIDTH && clock.y == 229);
+    clock_move(&clock, 1, 400, 400);
+    CHECK(clock.x == 270 && clock.y == 229);
+    clock.hour12 = true;
+    clock_move(&clock, 1, -1, 0);
+    CHECK(clock.x == 251);
+    clock.seconds = false;
+    clock_move(&clock, 1, 400, 0);
+    CHECK(clock.x == 270);
     memset(storage + 1, 0xff, sizeof(snapshot));
+    CHECK(clock_start(&clock, 0, 1));
     clock_big(&clock, 0, storage + 1);
     memcpy(snapshot, storage + 1, sizeof(snapshot));
     clock_big(&clock, 1, storage + 1);
@@ -249,9 +262,73 @@ static bool test_framebuffer(void) {
     return true;
 }
 
+static bool test_overlay(void) {
+    static uint16_t pixels[320 * 240], original[320 * 240];
+    static ClockOverlay overlay;
+    Clock clock, loaded;
+    unsigned char config[CLOCK_CONFIG_SIZE];
+    unsigned x, y, width;
+    clock_defaults(&clock);
+    clock.x = 270;
+    clock.y = 229;
+    for (unsigned i = 0; i < 320 * 240; ++i) original[i] = pixels[i] = (uint16_t)(0x1000 + i % 0x6000);
+    clock.hour12 = true;
+    clock_overlay_draw(&overlay, &clock, 0, pixels);
+    CHECK(overlay.x == 252 && overlay.width == 68);
+    pixels[230 * 320 + 253] = 0x4567;
+    original[230 * 320 + 253] = 0x4567;
+    clock_overlay_draw(&overlay, &clock, 1, pixels);
+    clock.hour12 = false;
+    clock.seconds = false;
+    clock_overlay_draw(&overlay, &clock, 0, pixels);
+    CHECK(overlay.x == 270 && overlay.width == 32);
+    for (y = 229; y < 240; ++y)
+        for (x = 252; x < 270; ++x) CHECK(pixels[y * 320 + x] == original[y * 320 + x]);
+    CHECK(clock_start(&clock, 0, UINT32_MAX));
+    clock_overlay_draw(&overlay, &clock, 0, pixels);
+    CHECK(overlay.x == 228 && overlay.width == 92);
+    clock_overlay_draw(&overlay, &clock, UINT32_MAX - 86399, pixels);
+    CHECK(overlay.x == 270 && overlay.width == 50);
+    pixels[229 * 320 + 270] = 0x4321;
+    original[229 * 320 + 270] = 0x4321;
+    clock.visible = false;
+    clock_overlay_draw(&overlay, &clock, 0, pixels);
+    CHECK(!overlay.width && !memcmp(pixels, original, sizeof(pixels)));
+    clock.visible = true;
+    clock.countdown = false;
+    clock.seconds = true;
+    clock_overlay_draw(&overlay, &clock, 0, pixels);
+    clock_move(&clock, 0, -20, -10);
+    clock_overlay_draw(&overlay, &clock, 0, pixels);
+    clock.disabled = true;
+    clock_overlay_draw(&overlay, &clock, 0, pixels);
+    CHECK(!memcmp(pixels, original, sizeof(pixels)));
+    clock.disabled = false;
+    clock_overlay_draw(&overlay, &clock, 0, pixels);
+    clock_overlay_clear(&overlay, NULL);
+    CHECK(overlay.width);
+    clock_overlay_clear(&overlay, pixels);
+    CHECK(!memcmp(pixels, original, sizeof(pixels)));
+    clock.x = 216; /* Existing fixed-width configurations keep their position. */
+    clock_encode(&clock, 0, config);
+    CHECK(clock_decode(&loaded, 0, config, sizeof(config)) && loaded.x == 216);
+    clock.x = 319;
+    clock_encode(&clock, 0, config);
+    CHECK(clock_decode(&loaded, 0, config, sizeof(config)) && loaded.x == 319);
+    clock_bounds(&loaded, 0, &x, &y, &width);
+    CHECK(x == 270 && width == 50);
+    loaded.hour12 = true;
+    clock_bounds(&loaded, 0, &x, &y, &width);
+    CHECK(x == 252 && width == 68 && loaded.x == 319);
+    loaded.hour12 = false;
+    clock_bounds(&loaded, 0, &x, &y, &width);
+    CHECK(x == 270 && width == 50 && loaded.x == 319);
+    return true;
+}
+
 int main(void) {
     if (!test_calendar() || !test_format() || !test_countdown() ||
-        !test_config() || !test_upgrade() || !test_framebuffer()) return 1;
+        !test_config() || !test_upgrade() || !test_framebuffer() || !test_overlay()) return 1;
     puts("nClock model tests passed");
     return 0;
 }

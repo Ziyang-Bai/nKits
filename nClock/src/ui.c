@@ -24,8 +24,16 @@ static bool dimmed;
 #define KEY_RIGHT 32u
 #define KEY_ON 64u
 
+#define KEY_NUMBER_SHIFT 8
 static unsigned keys(void) {
     unsigned value = 0;
+    static const t_key *const numbers[] = {
+        &KEY_NSPIRE_1, &KEY_NSPIRE_2, &KEY_NSPIRE_3,
+        &KEY_NSPIRE_4, &KEY_NSPIRE_5, &KEY_NSPIRE_6,
+        &KEY_NSPIRE_7, &KEY_NSPIRE_8, &KEY_NSPIRE_9
+    };
+    for (unsigned i = 0; i < 9; ++i)
+        if (isKeyPressed(*numbers[i])) value |= 1u << (KEY_NUMBER_SHIFT + i);
     if (isKeyPressed(KEY_NSPIRE_ESC)) value |= KEY_BACK;
     if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_RET) || isKeyPressed(KEY_NSPIRE_CLICK)) value |= KEY_ENTER;
     if (isKeyPressed(KEY_NSPIRE_UP) || isKeyPressed(KEY_NSPIRE_LEFTUP) || isKeyPressed(KEY_NSPIRE_UPRIGHT)) value |= KEY_UP;
@@ -140,16 +148,16 @@ static void labels(const Clock *clock, uint32_t raw) {
             ui_text("Restart in: %lu d", "%lu 天后重启", "Redémarrage : %lu j") :
             ui_text("Countdown: %lu d", "剩余 %lu 天", "Minuteur : %lu j"),
             (unsigned long)(clock_remaining(clock, raw) / 86400));
-        ui_draw_text(canvas.gc, text, 10, 30, Regular10, theme->fg);
+        ui_draw_row_text(canvas.gc, text, 10, UI_LIST_Y, UI_WIDTH - 20, Regular10, theme->fg);
     }
     if (clock->hour12) {
         bool afternoon = clock_time(clock, raw) % 86400 >= 43200;
-        ui_draw_text(canvas.gc, afternoon ?
+        ui_draw_row_text(canvas.gc, afternoon ?
             ui_text("PM", "下午", "PM") : ui_text("AM", "上午", "AM"),
-            274, 128, Regular10, theme->fg);
+            274, 128, UI_WIDTH - 284, Regular10, theme->fg);
     }
     clock_ui_date(clock, raw, text);
-    ui_draw_text(canvas.gc, text, 92, 168, Regular10, theme->muted);
+    ui_draw_row_text(canvas.gc, text, 92, 168, UI_WIDTH - 102, Regular10, theme->muted);
 }
 
 int clock_ui_menu(Clock *clock, const char *title, const char *const *items, unsigned count, bool big) {
@@ -165,6 +173,12 @@ int clock_ui_menu(Clock *clock, const char *title, const char *const *items, uns
         unsigned key = input(clock, &previous, &repeat), i, first = 0;
         clock_diag("menu.input.after", key);
         if (key & KEY_BACK) { wait_no_key_pressed(); return -1; }
+        for (i = 0; i < count && i < 9; ++i)
+            if (key & (1u << (KEY_NUMBER_SHIFT + i))) {
+                clock_ui_wake();
+                wait_no_key_pressed();
+                return (int)i;
+            }
         if (key & (KEY_UP | KEY_LEFT)) selected = selected ? selected - 1 : count - 1;
         if (key & (KEY_DOWN | KEY_RIGHT)) selected = (selected + 1) % count;
         if (key & KEY_ENTER) { clock_ui_wake(); wait_no_key_pressed(); return (int)selected; }
@@ -190,14 +204,14 @@ int clock_ui_menu(Clock *clock, const char *title, const char *const *items, uns
             snprintf(text, sizeof(text), "%s (%u/%u)", items[selected], selected + 1, count);
             ui_draw_row(canvas.gc, theme, 194, text, true);
         } else {
-            if (selected >= 9) first = selected - 8;
-            for (i = first; i < count && i < first + 9; ++i)
-                ui_draw_row(canvas.gc, theme, 32 + (int)(i - first) * 20, items[i], i == selected);
+            if (selected >= UI_VISIBLE_ROWS) first = selected - UI_VISIBLE_ROWS + 1;
+            for (i = first; i < count && i < first + UI_VISIBLE_ROWS; ++i)
+                ui_draw_row(canvas.gc, theme, UI_LIST_Y + (int)(i - first) * UI_ROW_HEIGHT, items[i], i == selected);
         }
         ui_draw_footer(canvas.gc, theme,
-            ui_text("Arrows: select  Enter: open  Esc: back",
-                    "方向键选择  Enter 打开  Esc 返回",
-                    "Flèches : choisir  Entrée : ouvrir  Échap : retour"));
+            ui_text("1-9: open  Arrows: select  Enter: open  Esc: back",
+                    "1-9 打开  方向键选择  Enter 打开  Esc 返回",
+                    "1-9 : ouvrir  Flèches : choisir  Entrée : ouvrir  Échap : retour"));
         ui_canvas_end(&canvas);
         screen = ui_canvas_pixels(&canvas);
         present(clock);
@@ -221,16 +235,17 @@ void clock_ui_position(Clock *clock) {
         int step = isKeyPressed(KEY_NSPIRE_SHIFT) ? 10 : 1;
         if (key & KEY_BACK) { clock->x = x; clock->y = y; break; }
         if (key & KEY_ENTER) break;
-        if (key & KEY_UP) clock_move(clock, 0, -step);
-        if (key & KEY_DOWN) clock_move(clock, 0, step);
-        if (key & KEY_LEFT) clock_move(clock, -step, 0);
-        if (key & KEY_RIGHT) clock_move(clock, step, 0);
+        uint32_t raw = resident_seconds();
+        if (key & KEY_UP) clock_move(clock, raw, 0, -step);
+        if (key & KEY_DOWN) clock_move(clock, raw, 0, step);
+        if (key & KEY_LEFT) clock_move(clock, raw, -step, 0);
+        if (key & KEY_RIGHT) clock_move(clock, raw, step, 0);
         ui_canvas_begin(&canvas);
         screen = ui_canvas_pixels(&canvas);
         ui_draw_header(canvas.gc, theme, ui_text("Clock position", "小钟位置", "Position de l'horloge"));
-        ui_draw_text(canvas.gc,
+        ui_draw_row_text(canvas.gc,
             ui_text("Arrows: move  Shift: 10 px", "方向键移动  Shift：10 像素",
-                    "Flèches : déplacer  Maj : 10 px"), 10, 94, Regular10, theme->fg);
+                    "Flèches : déplacer  Maj : 10 px"), 10, 94, UI_WIDTH - 20, Regular10, theme->fg);
         ui_draw_footer(canvas.gc, theme,
             ui_text("Enter: save  Esc: cancel", "Enter 保存  Esc 取消",
                     "Entrée : enregistrer  Échap : annuler"));

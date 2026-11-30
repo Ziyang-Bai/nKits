@@ -3,6 +3,7 @@
 #include "text.h"
 #include "version.h"
 #include "common/draw.h"
+#include "common/ui.h"
 
 #include <ngc.h>
 #include <stdio.h>
@@ -15,8 +16,7 @@
 #define LCD_IRQ (1u << 21)
 #define UI_BLACK (ui_themes[0].fg)
 #define UI_FONT Regular10
-#define PAGE_ROWS 9
-#define LINE_UNITS 320
+static int text_height;
 #define L language_text
 
 static Gc graphics;
@@ -69,63 +69,9 @@ static unsigned scalar_width(uint32_t scalar) {
     return width > 0 ? (unsigned)width : 0;
 }
 
-static const char *text_line(const char *text, uint16_t *line, size_t capacity,
-                             unsigned pixels, bool wrap_words, unsigned *advance) {
-    const char *word_break = NULL;
-    unsigned used = 0, break_width = 0;
-    size_t units = 0, break_units = 0;
-    while (*text && *text != '\n') {
-        uint32_t scalar;
-        size_t bytes = text_next(text, &scalar);
-        unsigned width = scalar_width(scalar);
-        size_t count = scalar > 0xffff ? 2 : 1;
-        if (width > pixels - used || count >= capacity - units) break;
-        if (wrap_words && scalar == ' ' && units) {
-            word_break = text + bytes;
-            break_units = units;
-            break_width = used;
-        }
-        units += text_put_utf16(scalar, line + units);
-        text += bytes;
-        used += width;
-    }
-    if (wrap_words && *text == ' ') {
-        while (*text == ' ') ++text;
-    } else if (wrap_words && *text && *text != '\n' && word_break) {
-        text = word_break;
-        units = break_units;
-        used = break_width;
-    }
-    line[units] = 0;
-    if (advance) *advance = used;
-    return text;
-}
-
-static void draw_line(int x, int y, const uint16_t *line, int foreground) {
-    /* OS 6.4 CJK glyphs have a four-pixel top inset and 15-pixel ink height. */
-    ui_draw_u16(graphics, line, x, y - 4, UI_FONT, foreground);
-}
-
-static unsigned draw_clipped(int x, int y, const char *text, unsigned pixels, int foreground) {
-    uint16_t line[LINE_UNITS + 1];
-    unsigned advance;
-    const char *end = text_line(text, line, LINE_UNITS + 1, pixels, false, &advance);
-    if (*end) {
-        unsigned dots = scalar_width('.') * 3;
-        if (dots <= pixels) {
-            size_t n = 0;
-            text_line(text, line, LINE_UNITS - 2, pixels - dots, false, &advance);
-            while (line[n]) ++n;
-            line[n++] = '.'; line[n++] = '.'; line[n++] = '.'; line[n] = 0;
-            advance += dots;
-        }
-    }
-    draw_line(x, y, line, foreground);
-    return advance;
-}
 
 static void draw_text(int x, int y, const char *text, int foreground) {
-    draw_clipped(x, y, text, 318 - x, foreground);
+    ui_draw_row_text(graphics, text, x, y - 4, UI_WIDTH - 8 - x, UI_FONT, foreground);
 }
 
 bool ui_init(Ui *ui) {
@@ -138,6 +84,7 @@ bool ui_init(Ui *ui) {
         graphics = NULL;
         return false;
     }
+    gui_gc_setRegion(graphics, 0, 0, UI_WIDTH, UI_HEIGHT, 0, 0, UI_WIDTH, UI_HEIGHT);
     ui->initialized = true;
     if (is_cx2) {
         ui->foreground = true;
@@ -170,11 +117,12 @@ void ui_destroy(Ui *ui) {
 static void frame(const char *title) {
     gui_gc_begin(graphics);
     ui_draw_header(graphics, &ui_themes[0], title);
+    if (!text_height) text_height = ui_line_height(graphics, UI_FONT);
     gui_gc_setFont(graphics, UI_FONT);
 }
 
 static void finish(Ui *ui) {
-    gui_gc_finish(graphics);
+    ui_gc_finish(graphics);
     gui_gc_blit_to_screen(graphics);
     ui_present(ui);
 }
@@ -184,24 +132,18 @@ typedef struct {
 } TextPage;
 
 static void page_text(TextPage *page, const char *text) {
-    uint16_t line[LINE_UNITS + 1];
-    do {
-        const char *end;
-        if (page->line >= page->scroll + PAGE_ROWS) return;
-        end = text_line(text, line, LINE_UNITS + 1, 304, true, NULL);
-        if (end == text && *text && *text != '\n') {
-            uint32_t scalar;
-            end += text_next(text, &scalar);
-            line[0] = '?'; line[1] = 0;
-        }
-        if (page->line >= page->scroll)
-            draw_line(8, 34 + (page->line - page->scroll) * 18, line, UI_BLACK);
-        ++page->line;
-        text = *end == '\n' ? end + 1 : end;
-    } while (*text);
+    unsigned rows = (UI_FOOTER_Y - UI_LIST_Y) / text_height;
+    unsigned first, offset;
+    int y;
+    if (page->line >= page->scroll + rows) return;
+    first = page->scroll > page->line ? page->scroll - page->line : 0;
+    offset = page->line > page->scroll ? page->line - page->scroll : 0;
+    y = UI_LIST_Y + (int)offset * text_height;
+    page->line += ui_draw_paragraph(graphics, text, 8, y, 304,
+                                    UI_FOOTER_Y - y, UI_FONT, UI_BLACK, first);
 }
 
-void ui_error(Ui *ui, const char *message) {
+void ui_draw_error(Ui *ui, const char *message) {
     TextPage page = {0, 0};
     if (!ui || !ui->initialized) return;
     frame("nUSB");
@@ -258,21 +200,21 @@ static void information(const App *app) {
 }
 
 static void menu_row(unsigned row, unsigned selected, const char *text) {
-    ui_draw_row(graphics, &ui_themes[0], 34 + row * 20, text, row == selected);
+    ui_draw_row(graphics, &ui_themes[0], UI_LIST_Y + row * UI_ROW_HEIGHT,
+                text, row == selected);
 }
 
 static void language_view(const App *app) {
-    char text[96];
     unsigned i;
     frame(L("nUSB - Language"));
-    for (i = 0; i < LANGUAGE_COUNT; ++i) {
-        snprintf(text, sizeof(text), "%s %s", i == (unsigned)language_current() ? "[x]" : "[ ]",
-                 language_name((Language)i));
-        menu_row(i, app->menu_selected, text);
-    }
+    for (i = 0; i < LANGUAGE_COUNT; ++i)
+        ui_draw_checkbox(graphics, &ui_themes[0], UI_LIST_Y + i * UI_ROW_HEIGHT,
+                         language_name((Language)i), i == (unsigned)language_current(),
+                         i == app->menu_selected);
     if (app->language_status)
-        draw_text(2, 140, L(app->language_status > 0 ? "Language saved" :
-                          "Language changed; setting not saved"), UI_BLACK);
+        ui_draw_paragraph(graphics, L(app->language_status > 0 ? "Language saved" :
+                          "Language changed; setting not saved"), 8, 136, 304,
+                          UI_FOOTER_Y - 136, UI_FONT, UI_BLACK, 0);
     ui_draw_footer(graphics, &ui_themes[0], L("Enter: Apply   Esc: Back"));
 }
 
@@ -376,20 +318,23 @@ static void editor_view(const App *app) {
     if (app->editor.hex_mode) {
         snprintf(text, sizeof(text), "U+%s_", app->editor.hex);
         draw_text(2, 88, text, UI_BLACK);
-        draw_text(2, 108, L("1-6 hex digits; Enter inserts; Esc returns"), UI_BLACK);
+        ui_draw_paragraph(graphics, L("1-6 hex digits; Enter inserts; Esc returns"),
+                          8, 100, 304, 40, UI_FONT, UI_BLACK, 0);
     }
-    draw_text(2, 145, L(app->editor.error), UI_BLACK);
+    ui_draw_paragraph(graphics, L(app->editor.error), 8, 140, 304, 38,
+                      UI_FONT, UI_BLACK, 0);
     snprintf(text, sizeof(text), "U+%04lX   UTF-16: %u/255",
         (unsigned long)name_editor_scalar(&app->editor),
         (unsigned)name_editor_units(&app->editor));
     draw_text(2, 181, text, UI_BLACK);
-    ui_draw_text(graphics, L("Del: Forward   Ctrl+Del: Backspace"), 8, 196, Regular9, ui_themes[0].muted);
+    ui_draw_row_text(graphics, L("Del: Forward   Ctrl+Del: Backspace"), 8, 196,
+                     304, Regular9, ui_themes[0].muted);
     ui_draw_footer(graphics, &ui_themes[0], L("Catalog: U+  Enter: Accept  Esc: Cancel"));
 }
 
 void ui_draw(Ui *ui, const App *app) {
     const Browser *browser = &app->browser;
-    char text[96], size[16];
+    char size[16];
     unsigned i;
     if (!ui || !ui->initialized) return;
     if (app->view == APP_HELP || app->view == APP_ABOUT) information(app);
@@ -402,31 +347,36 @@ void ui_draw(Ui *ui, const App *app) {
         menu_row(0, app->menu_selected, L("Skip (keep existing target)"));
         menu_row(1, app->menu_selected, L("Choose another name"));
         menu_row(2, app->menu_selected, L("Cancel operation"));
-        draw_text(2, 110, fileops_status(app->job)->destination.path, UI_BLACK);
+        ui_draw_paragraph(graphics, fileops_status(app->job)->destination.path,
+                          8, 108, 304, UI_FOOTER_Y - 108, UI_FONT, UI_BLACK, 0);
         ui_draw_footer(graphics, &ui_themes[0], L("Enter: Choose   Esc: Cancel operation"));
     } else if (app->view == APP_DELETE_CONFIRM) {
         frame(L(app->source_directory ? "nUSB - Delete entire directory tree?" : "nUSB - Delete file?"));
         menu_row(0, app->menu_selected, L("Cancel"));
         menu_row(1, app->menu_selected, L("Delete permanently"));
-        draw_text(2, 90, strrchr(app->source.path, '/') + 1, UI_BLACK);
-        draw_text(2, 120, L(app->message), UI_BLACK);
+        ui_draw_paragraph(graphics, strrchr(app->source.path, '/') + 1,
+                          8, 88, 304, 44, UI_FONT, UI_BLACK, 0);
+        ui_draw_paragraph(graphics, L(app->message), 8, 140, 304,
+                          UI_FOOTER_Y - 140, UI_FONT, UI_BLACK, 0);
         ui_draw_footer(graphics, &ui_themes[0], L("Enter: Choose   Esc: Cancel"));
     } else {
         bool picker = app->view == APP_PICKER || app->view == APP_PICKER_MENU;
-        unsigned prefix;
-        frame(picker ? L("nUSB - Destination folder") :
-              app->view == APP_MENU ? L("nUSB - Menu") : "nUSB");
-        if (app->view != APP_MENU && app->view != APP_PICKER_MENU) {
-            snprintf(text, sizeof(text), "%s:", browser->kind == STORAGE_USB ? "USB" : L("Internal"));
-            prefix = draw_clipped(8, 26, text, 110, UI_BLACK) + 12;
-            draw_clipped(prefix, 26, browser->path, 312 - prefix, UI_BLACK);
+        char title[BROWSER_PATH_MAX + 64];
+        if (app->view == APP_MENU || app->view == APP_PICKER_MENU) {
+            frame(L(picker ? "nUSB - Destination folder" : "nUSB - Menu"));
+        } else {
+            snprintf(title, sizeof(title), "%s - %s: %s",
+                     picker ? L("nUSB - Destination folder") : "nUSB",
+                     browser->kind == STORAGE_USB ? "USB" : L("Internal"), browser->path);
+            frame(title);
         }
         if (app->view == APP_MENU) {
             static const char *items[] = {
                 "Copy", "Move", "Rename", "Delete", "Storage", "Refresh", "Help", "About", "Language", "Exit"
             };
-            unsigned first = app->menu_selected >= 9 ? app->menu_selected - 8 : 0;
-            for (i = first; i < sizeof(items) / sizeof(items[0]) && i < first + 9; ++i)
+            unsigned first = app->menu_selected >= UI_VISIBLE_ROWS ?
+                             app->menu_selected - UI_VISIBLE_ROWS + 1 : 0;
+            for (i = first; i < sizeof(items) / sizeof(items[0]) && i < first + UI_VISIBLE_ROWS; ++i)
                 menu_row(i - first, app->menu_selected - first, L(items[i]));
         } else if (app->view == APP_PICKER_MENU) {
             menu_row(0, app->menu_selected, L("New folder"));
@@ -437,7 +387,7 @@ void ui_draw(Ui *ui, const App *app) {
                 uint16_t units[16];
                 unsigned size_width;
                 int fg = i == browser->selected ? ui_themes[0].highlight_fg : UI_BLACK;
-                int y = 42 + i * 18;
+                int y = UI_LIST_Y + i * UI_ROW_HEIGHT;
                 if (entry->is_directory) strcpy(size, L("<DIR>"));
                 else {
                     uint64_t value = entry->size;
@@ -446,23 +396,22 @@ void ui_draw(Ui *ui, const App *app) {
                     while (value >= 1024 && unit < 6) { value /= 1024; ++unit; }
                     snprintf(size, sizeof(size), "%llu%s", (unsigned long long)value, suffix[unit]);
                 }
-                size_t count = text_utf16(size, units, sizeof(units) / sizeof(units[0]));
+                int count = ui_utf8_to_u16(size, units, sizeof(units) / sizeof(units[0]));
                 size_width = gui_gc_getStringWidth(graphics, UI_FONT, (char *)units, 0, count);
                 ui_draw_row(graphics, &ui_themes[0], y, "", i == browser->selected);
-                if (entry->is_directory) draw_text(8, y, "/", fg);
-                draw_clipped(19, y, entry->name, 286 - size_width, fg);
-                draw_text(312 - size_width, y, size, fg);
+                if (entry->is_directory) ui_draw_folder_icon(graphics, 10, y + 1, fg);
+                ui_draw_row_text(graphics, entry->name, 40, y, 265 - size_width, UI_FONT, fg);
+                ui_draw_row_text(graphics, size, 312 - size_width, y, size_width, UI_FONT, fg);
             }
-            if (!browser->count) draw_text(2, 45, L("Empty directory"), UI_BLACK);
+            if (!browser->count) draw_text(8, UI_LIST_Y + 4, L("Empty directory"), UI_BLACK);
         } else {
             TextPage page = {0, 0};
             page_text(&page, L(app->message));
         }
-        ui_draw_footer(graphics, &ui_themes[0], L(picker ? "U: Use this folder   S: Switch storage   Menu" :
-                  "Enter: Open  Right: Details  Esc: Back  Menu"));
-        if (app->view != APP_MENU && app->view != APP_PICKER_MENU)
-            draw_text(8, 202, app->message[0] ? L(app->message) : browser->count ?
-                      browser->entries[browser->selected].name : "", UI_BLACK);
+        ui_draw_footer(graphics, &ui_themes[0],
+                       app->view != APP_MENU && app->view != APP_PICKER_MENU && app->message[0] ?
+                       L(app->message) : L(picker ? "U: Use this folder   S: Switch storage   Menu" :
+                       "Enter: Open  Right: Details  Esc: Back  Menu"));
     }
     finish(ui);
 }

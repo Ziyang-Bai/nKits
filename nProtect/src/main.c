@@ -62,14 +62,14 @@ static bool save_config(const Protect *protect) {
 
 static bool authorize(const Protect *protect) {
     if (!protect->enabled) return true;
-    unsigned choice = show_msgbox_2b(title, ui_text(
+    unsigned choice = ui_confirm(title, ui_text(
         "Hold your secret keys and choose Unlock.",
         "按住秘密组合键，选择“解锁”。",
         "Maintenez les touches secrètes et choisissez Déverrouiller."),
         ui_text("Unlock", "解锁", "Déverrouiller"), ui_text("Cancel", "取消", "Annuler"));
     bool ok = choice == 1 && held(&protect->combo);
     wait_no_key_pressed();
-    if (choice == 1 && !ok) show_msgbox(title, ui_text(
+    if (choice == 1 && !ok) ui_message(title, ui_text(
         "Keys not held. No changes.", "未按住组合键，设置不变。", "Touches non maintenues. Aucun changement."));
     return ok;
 }
@@ -79,7 +79,7 @@ static void publish(App *app, const Protect *next) {
     unsigned mask = resident_lock();
     app->protect = *next;
     resident_unlock(mask);
-    if (!saved) show_msgbox(title, ui_text(
+    if (!saved) ui_message(title, ui_text(
         "Active this session only: cannot save nprotect.cfg. Next boot may use '='.",
         "无法保存 nprotect.cfg，仅本次生效；下次开机可能使用“=”。",
         "Actif pour cette session : nprotect.cfg non enregistré. Au redémarrage, '=' peut être utilisé."));
@@ -91,23 +91,18 @@ static void configure(App *app) {
     char text[PROTECT_CONFIG_SIZE], combo[PROTECT_CONFIG_SIZE];
     protect_format(&next.combo, combo);
     strcpy(text, combo);
-    ndialog_t *dialog = ndlg_create("nProtect " NKITS_VERSION);
-    if (!dialog) return;
-    ndlg_set_padding(dialog, 1, 2);
-    if (ndlg_add_checkbox(dialog, ui_text("Protection", "保护", "Protection"), &enabled) < 0 ||
-        ndlg_add_text_entry(dialog, ui_text("Keys (1-4, +)", "密钥（1-4，+）", "Touches (1-4, +)"), text, sizeof(text)) < 0 ||
-        ndlg_add_label(dialog, ui_text(
-            "Hold keys to open My Documents.", "按住密钥打开“我的文档”。",
-            "Maintenir les touches pour ouvrir.")) < 0 ||
-        ndlg_add_label(dialog, ui_text(
-            "Browser only; recent files stay visible.", "仅保护入口，最近文档仍可访问。",
-            "Récents accessibles ; accès au navigateur.")) < 0 ||
-        ndlg_add_label(dialog, "nKits / GPL-3.0+") < 0) {
-        ndlg_destroy(dialog);
-        show_msgbox(title, ui_text("Cannot open settings.", "无法打开设置。", "Impossible d'ouvrir les réglages."));
-        return;
-    }
-    if (!ui_show(dialog)) return;
+    UiField fields[] = {
+        {.label = ui_text("Protection", "保护", "Protection"),
+         .type = UI_FIELD_CHECK, .value = &enabled},
+        {.label = ui_text("Keys (1-4, +)", "密钥（1-4，+）", "Touches (1-4, +)"),
+         .type = UI_FIELD_TEXT, .text = text, .capacity = sizeof(text)},
+        {.label = ui_text("Hold keys to open My Documents.", "按住密钥打开“我的文档”。",
+            "Maintenir les touches pour ouvrir."), .type = UI_FIELD_LABEL},
+        {.label = ui_text("Browser only; recent files stay visible.", "仅保护入口，最近文档仍可访问。",
+            "Récents accessibles ; accès au navigateur."), .type = UI_FIELD_LABEL},
+        {.label = "nKits / GPL-3.0+", .type = UI_FIELD_LABEL}
+    };
+    if (!ui_form("nProtect " NKITS_VERSION, fields, sizeof(fields) / sizeof(*fields))) return;
     next.enabled = enabled != 0;
     if (!protect_parse(&next.combo, text)) {
         char message[360];
@@ -117,7 +112,7 @@ static void configure(App *app) {
             "1–4 touches distinctes séparées par + :"),
             "= CTRL SHIFT A-Z 0-9 PLUS MINUS MULTIPLY DIVIDE LP RP PERIOD SPACE "
             "VAR TRIG PI EXP SQU EE CAT FRAC NEGATIVE DEL TAB");
-        show_msgbox(title, message);
+        ui_message(title, message);
         return;
     }
     protect_format(&next.combo, text);
@@ -128,18 +123,18 @@ static void configure(App *app) {
             "按住 %s 并选择“确认”，验证组合键。",
             "Maintenez %s et choisissez Confirmer pour tester."),
             text);
-        if (show_msgbox_2b(title, message, ui_text("Confirm", "确认", "Confirmer"),
+        if (ui_confirm(title, message, ui_text("Confirm", "确认", "Confirmer"),
             ui_text("Cancel", "取消", "Annuler")) != 1) return;
         bool ok = held(&next.combo);
         wait_no_key_pressed();
         if (!ok) {
-            show_msgbox(title, ui_text("Keys not held. No changes.",
+            ui_message(title, ui_text("Keys not held. No changes.",
                 "未按住组合键，设置不变。", "Touches non maintenues. Aucun changement."));
             return;
         }
     }
     if (next.enabled && !app->protect.enabled &&
-        show_msgbox_2b(title, ui_text(
+        ui_confirm(title, ui_text(
             "Enable protection? Hold the secret keys whenever opening My Documents.",
             "启用保护？每次打开“我的文档”都须按住秘密组合。",
             "Activer la protection ? Maintenez les touches secrètes pour ouvrir Mes classeurs."),
@@ -185,7 +180,7 @@ int main(void) {
     const char *error = NULL;
     App *app = resident_install(PROTECT_ID, NKITS_BUILD_ID, &state, sizeof(state), NULL, NULL, &fresh, &error);
     if (!app) {
-        if (!startup) show_msgbox(title, error ? ui_error(error) :
+        if (!startup) ui_message(title, error ? ui_error(error) :
             ui_text("Cannot install nProtect.", "无法安装 nProtect。", "Impossible d'installer nProtect."));
         return 1;
     }
@@ -195,7 +190,7 @@ int main(void) {
         app->policy = policy;
     }
     if (!resident_explorer(PROTECT_ID, app->policy, &error)) {
-        if (!startup) show_msgbox(title, error ? ui_error(error) : ui_text(
+        if (!startup) ui_message(title, error ? ui_error(error) : ui_text(
             "Explorer unsupported. Protection is off.", "不支持此文件浏览器，保护未启用。",
             "Explorateur non pris en charge. Protection inactive."));
         if (fresh) _exit(1);

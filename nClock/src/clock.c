@@ -16,11 +16,12 @@ int clock_month_days(int year, int month) {
 
 void clock_defaults(Clock *clock) {
     memset(clock, 0, sizeof(*clock));
-    clock->x = 320 - CLOCK_WIDTH;
     clock->seconds = true;
     clock->visible = true;
     clock->check_time = true;
     clock->timeout = 180;
+    clock->x = 320;
+    clock_move(clock, 0, 0, 0);
 }
 
 bool clock_from_date(const ClockDate *date, int64_t *seconds) {
@@ -148,10 +149,12 @@ unsigned clock_blink(const Clock *clock, uint32_t raw) {
     return left < 300 ? 1 : 0;
 }
 
-void clock_move(Clock *clock, int dx, int dy) {
-    int x = (int)clock->x + dx, y = (int)clock->y + dy;
+void clock_move(Clock *clock, uint32_t raw, int dx, int dy) {
+    unsigned left, top, width;
+    clock_bounds(clock, raw, &left, &top, &width);
+    int64_t x = (int64_t)left + dx, y = (int64_t)top + dy;
     if (x < 0) x = 0;
-    if (x > 320 - CLOCK_WIDTH) x = 320 - CLOCK_WIDTH;
+    if (x > 320 - width) x = 320 - width;
     if (y < 0) y = 0;
     if (y > 240 - CLOCK_HEIGHT) y = 240 - CLOCK_HEIGHT;
     clock->x = (unsigned)x;
@@ -193,6 +196,24 @@ void clock_text(const Clock *clock, uint32_t raw, char text[CLOCK_TEXT_SIZE]) {
         *out++ = 'M';
     }
     *out = 0;
+}
+
+static unsigned text_width(const char *text) {
+    unsigned length = 0;
+    while (text[length]) ++length;
+    return length * 6 + 2;
+}
+
+static void bounds(const Clock *clock, unsigned width, unsigned *x, unsigned *y) {
+    *x = clock->x > 320 - width ? 320 - width : clock->x;
+    *y = clock->y > 240 - CLOCK_HEIGHT ? 240 - CLOCK_HEIGHT : clock->y;
+}
+
+void clock_bounds(const Clock *clock, uint32_t raw, unsigned *x, unsigned *y, unsigned *width) {
+    char text[CLOCK_TEXT_SIZE];
+    clock_text(clock, raw, text);
+    *width = text_width(text);
+    bounds(clock, *width, x, y);
 }
 
 static const unsigned char *glyph(char ch) {
@@ -248,20 +269,72 @@ void clock_label(volatile uint16_t *pixels, int x, int y, const char *text, uint
     }
 }
 
-void clock_draw(const Clock *clock, uint32_t raw, volatile uint16_t *pixels) {
-    char text[CLOCK_TEXT_SIZE];
-    unsigned x, y, i, blink;
-    if (!pixels || !clock->visible || clock->disabled) return;
-    x = clock->x > 320 - CLOCK_WIDTH ? 320 - CLOCK_WIDTH : clock->x;
-    y = clock->y > 240 - CLOCK_HEIGHT ? 240 - CLOCK_HEIGHT : clock->y;
-    box(pixels, (int)x, (int)y, CLOCK_WIDTH, CLOCK_HEIGHT, 0xffff);
-    clock_text(clock, raw, text);
-    blink = clock_blink(clock, raw);
+static void draw(const Clock *clock, uint32_t raw, volatile uint16_t *pixels,
+                 const char *text, unsigned x, unsigned y, unsigned width) {
+    unsigned i, blink = clock_blink(clock, raw);
+    box(pixels, (int)x, (int)y, (int)width, CLOCK_HEIGHT, 0xffff);
     for (i = 0; text[i]; ++i) {
         char ch[2] = {text[i], 0};
         if ((blink == 2 && ch[0] >= '0' && ch[0] <= '9') || (blink == 1 && ch[0] == ':')) ch[0] = ' ';
         clock_label(pixels, (int)x + 1 + (int)i * 6, (int)y + 2, ch, 0, 0xffff);
     }
+}
+
+void clock_draw(const Clock *clock, uint32_t raw, volatile uint16_t *pixels) {
+    char text[CLOCK_TEXT_SIZE];
+    unsigned x, y, width;
+    if (!pixels || !clock->visible || clock->disabled) return;
+    clock_text(clock, raw, text);
+    width = text_width(text);
+    bounds(clock, width, &x, &y);
+    draw(clock, raw, pixels, text, x, y, width);
+}
+
+void clock_overlay_clear(ClockOverlay *overlay, volatile uint16_t *pixels) {
+    if (!pixels) return;
+    if (overlay->pixels == pixels) {
+        for (unsigned y = 0; y < CLOCK_HEIGHT; ++y)
+            for (unsigned x = 0; x < overlay->width; ++x) {
+                unsigned i = y * overlay->width + x;
+                unsigned at = (overlay->y + y) * 320 + overlay->x + x;
+                /* Leave pixels redrawn by the OS in place. */
+                if (pixels[at] == overlay->painted[i]) pixels[at] = overlay->saved[i];
+            }
+    }
+    overlay->width = 0;
+    overlay->pixels = NULL;
+}
+
+void clock_overlay_draw(ClockOverlay *overlay, const Clock *clock, uint32_t raw,
+                        volatile uint16_t *pixels) {
+    if (!pixels) return;
+    if (!clock->visible || clock->disabled) {
+        clock_overlay_clear(overlay, pixels);
+        return;
+    }
+    char text[CLOCK_TEXT_SIZE];
+    unsigned left, top, width;
+    clock_text(clock, raw, text);
+    width = text_width(text);
+    bounds(clock, width, &left, &top);
+    bool same = overlay->pixels == pixels && overlay->x == left &&
+        overlay->y == top && overlay->width == width;
+    if (!same) clock_overlay_clear(overlay, pixels);
+    overlay->x = left;
+    overlay->y = top;
+    overlay->width = width;
+    overlay->pixels = pixels;
+    for (unsigned y = 0; y < CLOCK_HEIGHT; ++y)
+        for (unsigned x = 0; x < width; ++x) {
+            unsigned i = y * width + x;
+            uint16_t pixel = pixels[(top + y) * 320 + left + x];
+            if (!same || pixel != overlay->painted[i]) overlay->saved[i] = pixel;
+        }
+    draw(clock, raw, pixels, text, overlay->x, overlay->y, overlay->width);
+    for (unsigned y = 0; y < CLOCK_HEIGHT; ++y)
+        for (unsigned x = 0; x < overlay->width; ++x)
+            overlay->painted[y * overlay->width + x] =
+                pixels[(overlay->y + y) * 320 + overlay->x + x];
 }
 
 static void digit(volatile uint16_t *pixels, int x, int y, unsigned value, int scale, bool blank) {
@@ -401,7 +474,6 @@ bool clock_decode(Clock *clock, uint32_t raw, const unsigned char *data, size_t 
     loaded.last_raw = raw;
     loaded.previous = clock_remaining(&loaded, raw);
     if (old) loaded.warned = loaded.previous <= 300;
-    clock_move(&loaded, 0, 0);
     *clock = loaded;
     return true;
 }

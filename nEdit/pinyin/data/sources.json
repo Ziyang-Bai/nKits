@@ -1,0 +1,38 @@
+[
+  {
+    "file": "pinyin.txt.gz",
+    "url": "https://raw.githubusercontent.com/mozillazg/pinyin-data/fe29ad32bdf352b31a02b9936e537f575432e9a6/pinyin.txt",
+    "sha256": "2342a6f98c85dbc3c8d26aef31744876a36326c6466e51e9a0f16898c36c2011",
+    "gzip_sha256": "e574ccb81ca0dd84a28b5326e68880739ffee6a45b88d1d5e621b2f2e6b46103",
+    "license": "LICENSE.pinyin-data",
+    "license_url": "https://raw.githubusercontent.com/mozillazg/pinyin-data/fe29ad32bdf352b31a02b9936e537f575432e9a6/LICENSE",
+    "license_sha256": "9c048697be2502a16e8bcb282d5d465a07295b2def0ffb05a269c5d39dbe1586"
+  },
+  {
+    "file": "large_pinyin.txt.gz",
+    "url": "https://raw.githubusercontent.com/mozillazg/phrase-pinyin-data/99b9fa87503f6598c94dd7c083c170b71675410b/large_pinyin.txt",
+    "sha256": "6d88cd05ad11fcd4f855eea2a5a9c639a3c2edc3ea754d2ab402ba128dbe3d2b",
+    "gzip_sha256": "86756afc296970dcd76f1459f0e491d9fa23a9b829eaec71dc9534e8364d72e2",
+    "license": "LICENSE.phrase-pinyin-data",
+    "license_url": "https://raw.githubusercontent.com/mozillazg/phrase-pinyin-data/99b9fa87503f6598c94dd7c083c170b71675410b/LICENSE",
+    "license_sha256": "89ac55df747e4776088c3e77531ef61b973a1a59dd8e6a4548a58996da9a4f70"
+  },
+  {
+    "file": "jieba-dict.txt.gz",
+    "url": "https://raw.githubusercontent.com/fxsjy/jieba/67fa2e36e72f69d9134b8a1037b83fbb070b9775/jieba/dict.txt",
+    "sha256": "7197c3211ddd98962b036cdf40324d1ea2bfaa12bd028e68faa70111a88e12a8",
+    "gzip_sha256": "35e47c1fb9baf2a351a179afb8c22878caa0305e7294c855f05af524f46d51a3",
+    "license": "LICENSE.jieba",
+    "license_url": "https://raw.githubusercontent.com/fxsjy/jieba/67fa2e36e72f69d9134b8a1037b83fbb070b9775/LICENSE",
+    "license_sha256": "18ba0984839f85853b29fadaf992f7dba8fd0ca0fbeae34de2b8735222dc7a37"
+  },
+  {
+    "file": "TSCharacters.txt.gz",
+    "url": "https://raw.githubusercontent.com/BYVoid/OpenCC/1a06fa49541db0e24bebd6a314e4500957b28ad2/data/dictionary/TSCharacters.txt",
+    "sha256": "9ff46a7d30e5765375eb13d33f2b03a34d298913caf2b120380679f33ae1642d",
+    "gzip_sha256": "f644e2e4c9df936330748eef0fd5763a19f8be717aa75604370a358eefd91041",
+    "license": "LICENSE.OpenCC",
+    "license_url": "https://raw.githubusercontent.com/BYVoid/OpenCC/1a06fa49541db0e24bebd6a314e4500957b28ad2/LICENSE",
+    "license_sha256": "b534e465949558eec2597b04f5092b5e161236a68dfbfd04d547592ac3964308"
+  }
+]

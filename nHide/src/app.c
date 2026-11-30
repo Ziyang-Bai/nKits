@@ -25,21 +25,15 @@ static ResidentExplore explore(void *data) {
 
 static void configure(Hide *hide) {
     int enabled = hide->enabled;
-    ndialog_t *dialog = ndlg_create("nHide " NKITS_VERSION);
-    if (!dialog) return;
-    ndlg_set_padding(dialog, 1, 2);
-    if (ndlg_add_checkbox(dialog, ui_text("Root access", "根目录入口", "Accès racine"), &enabled) < 0 ||
-        ndlg_add_label(dialog, ui_text(
-            "Hold = to open the root.", "按住 = 打开“我的文档”。",
-            "Maintenir = pour ouvrir la racine.")) < 0 ||
-        ndlg_add_label(dialog, ui_text(
-            "Leave system folders unchanged.", "系统文件夹请保持原样。",
-            "Garder les dossiers système intacts.")) < 0) {
-        ndlg_destroy(dialog);
-        show_msgbox(title, ui_text("Cannot open settings.", "无法打开设置。", "Réglages indisponibles."));
-        return;
-    }
-    if (!ui_show(dialog)) return;
+    UiField fields[] = {
+        {.label = ui_text("Root access", "根目录入口", "Accès racine"),
+         .type = UI_FIELD_CHECK, .value = &enabled},
+        {.label = ui_text("Hold = to open the root.", "按住 = 打开“我的文档”。",
+            "Maintenir = pour ouvrir la racine."), .type = UI_FIELD_LABEL},
+        {.label = ui_text("Leave system folders unchanged.", "系统文件夹请保持原样。",
+            "Garder les dossiers système intacts."), .type = UI_FIELD_LABEL}
+    };
+    if (!ui_form("nHide " NKITS_VERSION, fields, sizeof(fields) / sizeof(*fields))) return;
     if ((enabled != 0) != hide->enabled) {
         unsigned mask = resident_lock();
         hide->enabled = enabled != 0;
@@ -49,7 +43,7 @@ static void configure(Hide *hide) {
             mask = resident_lock();
             hide->enabled = false;
             resident_unlock(mask);
-            show_msgbox(title, error ? ui_error(error) : ui_text(
+            ui_message(title, error ? ui_error(error) : ui_text(
                 "Cannot change root access.", "无法更改根目录入口。", "Accès racine indisponible."));
         }
     }
@@ -72,7 +66,7 @@ static void menu(Hide *hide) {
         selected = ui_menu(&canvas, title, items, 4, selected);
         if (selected < 0 || selected == 3) break;
         if (selected == 0) configure(hide);
-        else if (selected == 1) show_msgbox(title, ui_text(
+        else if (selected == 1) ui_message(title, ui_text(
             "Hold = when opening My Documents.\n"
             "Hide: cut/paste into your folder outside /documents.\n"
             "Restore: move files back.\n"
@@ -111,7 +105,7 @@ int app_run(int argc, char **argv) {
     hide = resident_install(NHIDE_ID, NKITS_BUILD_ID, &state, sizeof(state),
                             NULL, NULL, &fresh, &error);
     if (!hide) {
-        if (!startup) show_msgbox(title, error ? ui_error(error) :
+        if (!startup) ui_message(title, error ? ui_error(error) :
             ui_text("Cannot install nHide.", "无法安装 nHide。", "Impossible d'installer nHide."));
         return 1;
     }
@@ -121,7 +115,7 @@ int app_run(int argc, char **argv) {
     }
     if (!resident_explorer(NHIDE_ID, hide->policy, &error)) {
         hide->enabled = false;
-        if (!startup) show_msgbox(title, error ? ui_error(error) : ui_text(
+        if (!startup) ui_message(title, error ? ui_error(error) : ui_text(
             "Explorer unsupported on this OS.", "此系统不支持原生文件浏览器。",
             "Explorateur non pris en charge sur cet OS."));
         if (fresh) _exit(1);

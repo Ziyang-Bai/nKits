@@ -113,28 +113,20 @@ static void save_as(Capture *capture) {
                 if (resident_close(fd) < 0) {
                     outcome = (CaptureResult){CAPTURE_CLOSE_ERROR, resident_errno(), 0, 0};
                 } else {
-                    void (*convert)(void *, const char *, int) = resident_native(e_ascii2utf16);
-                    if (!convert) {
-                        outcome = (CaptureResult){CAPTURE_DIALOG_ERROR, ENOSYS, 0, 0};
-                    } else {
-                        const char *text = ui_text_for(capture->language,
-                            "Replace file?", "替换文件？", "Remplacer le fichier ?");
-                        size_t (*length)(const char *) = resident_native(e_strlen);
-                        const char *heading = ui_text_for(capture->language,
-                            "Replace file", "替换文件", "Remplacer");
-                        convert(title, heading, length(heading) + 1);
-                        convert(message, text, length(text) + 1);
-                        text = ui_text_for(capture->language, "Cancel", "取消", "Annuler");
-                        convert(cancel, text, length(text) + 1);
-                        text = ui_text_for(capture->language, "Replace", "替换", "Remplacer");
-                        convert(replace_label, text, length(text) + 1);
-                        int choice = resident_question(title, message, cancel, replace_label,
-                                                       &capture->modal_release);
-                        if (choice != 2) {
-                            if (choice >= 0 || !resident_errno()) goto finished;
-                            outcome = (CaptureResult){CAPTURE_DIALOG_ERROR, resident_errno(), 0, 0};
-                        } else replace = 1;
-                    }
+                    ui_utf8_to_u16(ui_text_for(capture->language,
+                        "Replace file", "替换文件", "Remplacer"), title, sizeof(title) / sizeof(*title));
+                    ui_utf8_to_u16(ui_text_for(capture->language,
+                        "Replace file?", "替换文件？", "Remplacer le fichier ?"), message, sizeof(message) / sizeof(*message));
+                    ui_utf8_to_u16(ui_text_for(capture->language,
+                        "Cancel", "取消", "Annuler"), cancel, sizeof(cancel) / sizeof(*cancel));
+                    ui_utf8_to_u16(ui_text_for(capture->language,
+                        "Replace", "替换", "Remplacer"), replace_label, sizeof(replace_label) / sizeof(*replace_label));
+                    int choice = resident_question(title, message, cancel, replace_label,
+                                                   &capture->modal_release);
+                    if (choice != 2) {
+                        if (choice >= 0 || !resident_errno()) goto finished;
+                        outcome = (CaptureResult){CAPTURE_DIALOG_ERROR, resident_errno(), 0, 0};
+                    } else replace = 1;
                 }
             } else if (resident_errno() != ENOENT) {
                 outcome = (CaptureResult){CAPTURE_OPEN_ERROR, resident_errno(), 0, 0};
@@ -223,11 +215,12 @@ static void label(Gc gc, int x, int y, const char *text,
                   void (*draw)(Gc, char *, int, int, gui_gc_StringMode)) {
     uint16_t line[UI_LINE_UNITS];
     ui_utf8_to_u16(text, line, UI_LINE_UNITS);
-    draw(gc, (char *)line, x, y, GC_SM_TOP);
+    draw(gc, (char *)line, x, y, GC_SM_MIDDLE | GC_SM_NORMAL);
 }
 
 static int preview_frame(Capture *capture) {
     Gc (*copy)(Gc, int, int) = resident_native(e_gui_gc_copy);
+    void (*region)(Gc, int, int, int, int, int, int, int, int) = resident_native(e_gui_gc_setRegion);
     int (*begin)(Gc) = resident_native(e_gui_gc_begin);
     void (*finish)(Gc) = resident_native(e_gui_gc_finish);
     void (*release)(Gc) = resident_native(e_gui_gc_free);
@@ -236,18 +229,30 @@ static int preview_frame(Capture *capture) {
     void (*fill)(Gc, int, int, int, int) = resident_native(e_gui_gc_fillRect);
     void (*rect)(Gc, int, int, int, int) = resident_native(e_gui_gc_drawRect);
     void (*draw)(Gc, char *, int, int, gui_gc_StringMode) = resident_native(e_gui_gc_drawString);
+    void (*clip)(Gc, int, int, int, int, gui_gc_ClipRectOp) = resident_native(e_gui_gc_clipRect);
+    UiGcSetPort set_port = frame_source ? ui_gc_port_setter(frame_source) : NULL;
     if (!frame_source || !copy || !begin || !finish || !release ||
-        !font || !color || !fill || !rect || !draw) return 0;
+        !region || !font || !color || !fill || !rect || !draw || !clip || !set_port) return 0;
+    UiGcState state = ui_gc_save(frame_source);
+    begin(frame_source);
+    void *port = frame_source[10];
     Gc gc = copy(frame_source, CAPTURE_WIDTH, CAPTURE_HEIGHT);
+    if (gc) region(gc, 0, 0, UI_WIDTH, UI_HEIGHT, 0, 0, UI_WIDTH, UI_HEIGHT);
+    finish(frame_source);
+    ui_gc_restore(frame_source, &state);
+    set_port(port);
     if (!gc) return 0;
     begin(gc);
+    clip(gc, 0, 0, UI_WIDTH, UI_HEIGHT, GC_CRO_SET);
     const UiTheme *theme = &ui_themes[0];
     color(gc, (theme->bg >> 16) & 255, (theme->bg >> 8) & 255, theme->bg & 255);
     fill(gc, 0, 0, UI_WIDTH, UI_HEIGHT);
     font(gc, Bold12);
     color(gc, (theme->fg >> 16) & 255, (theme->fg >> 8) & 255, theme->fg & 255);
-    label(gc, 8, 6, ui_text_for(capture->language,
+    clip(gc, 8, 0, UI_WIDTH - 16, UI_LIST_Y - 2, GC_CRO_SET);
+    label(gc, 8, (UI_LIST_Y - 2) / 2, ui_text_for(capture->language,
         "nCapture - Preview", "nCapture - 预览", "nCapture - Aperçu"), draw);
+    clip(gc, 0, 0, UI_WIDTH, UI_HEIGHT, GC_CRO_SET);
     color(gc, (theme->muted >> 16) & 255, (theme->muted >> 8) & 255, theme->muted & 255);
     rect(gc, 59, 36, 201, 151);
     rect(gc, 36, 190, 110, 22);
@@ -255,18 +260,23 @@ static int preview_frame(Capture *capture) {
     fill(gc, 160, 190, 124, 22);
     font(gc, Regular10);
     color(gc, (theme->fg >> 16) & 255, (theme->fg >> 8) & 255, theme->fg & 255);
-    label(gc, 46, 193, ui_text_for(capture->language,
+    clip(gc, 46, 190, 100, 22, GC_CRO_SET);
+    label(gc, 46, 201, ui_text_for(capture->language,
         "Close [Esc]", "关闭 [Esc]", "Fermer [Esc]"), draw);
     color(gc, (theme->highlight_fg >> 16) & 255, (theme->highlight_fg >> 8) & 255, theme->highlight_fg & 255);
-    label(gc, 172, 193, ui_text_for(capture->language,
+    clip(gc, 172, 190, 112, 22, GC_CRO_SET);
+    label(gc, 172, 201, ui_text_for(capture->language,
         "Save [Enter]", "保存 [Enter]", "Sauver [Enter]"), draw);
     font(gc, Regular9);
     color(gc, (theme->muted >> 16) & 255, (theme->muted >> 8) & 255, theme->muted & 255);
-    label(gc, 8, UI_FOOTER_Y, ui_text_for(capture->language,
+    clip(gc, 8, UI_FOOTER_Y, UI_WIDTH - 16, UI_HEIGHT - UI_FOOTER_Y, GC_CRO_SET);
+    label(gc, 8, (UI_FOOTER_Y + UI_HEIGHT) / 2, ui_text_for(capture->language,
         "Save again, or close for a new shot.",
         "可重复保存；关闭后可重新截图。",
         "Sauvez encore ou fermez pour recapturer."), draw);
+    clip(gc, 0, 0, UI_WIDTH, UI_HEIGHT, GC_CRO_SET);
     finish(gc);
+    ui_gc_restore_port(gc);
     /* Use the SDK gui_gc_blit_to_screen buffer walk without changing OS VRAM. */
     void **surface = *(void ***)gc[9];
     const uint16_t *pixels = *(const uint16_t **)surface[8];
@@ -329,52 +339,24 @@ static void status(const Capture *capture, char *text, size_t size) {
         capture->folder, capture->name, capture->saved, last, NKITS_VERSION, NKITS_COMMIT);
 }
 
-static bool output_input(const char *title, const char *prompt,
-                         const char *initial, char output[CAPTURE_DIALOG_MAX]) {
-    uint16_t heading[strlen(title) + 1], label[strlen(prompt) + 1];
-    uint16_t text[strlen(initial) + 1];
-    ascii2utf16(heading, title, sizeof(heading) / sizeof(*heading));
-    ascii2utf16(label, prompt, sizeof(label) / sizeof(*label));
-    ascii2utf16(text, initial, sizeof(text) / sizeof(*text));
-    String value = string_new(), message = string_new();
-    bool saved = false;
-    if (value && message) {
-        /* Request strings use UTF-16; the SDK's input helper uses single-byte text. */
-        string_set_utf16(value, (const char *)text);
-        string_set_utf16(message, (const char *)label);
-        String fields[] = {message, value};
-        if (_show_msgUserInput(0, fields, (const char *)heading, (const char *)label) &&
-            value->len > 0 && value->len < CAPTURE_DIALOG_MAX) {
-            char utf8[value->len * 3 + 1];
-            utf162ascii(utf8, (const uint16_t *)value->str, sizeof(utf8));
-            if (strlen(utf8) < CAPTURE_DIALOG_MAX) {
-                strcpy(output, utf8);
-                saved = true;
-            }
-        }
-    }
-    if (message) string_free(message);
-    if (value) string_free(value);
-    wait_no_key_pressed();
-    return saved;
-}
-
 static void output_settings(Capture *capture) {
     char folder[CAPTURE_DIALOG_MAX], name[CAPTURE_DIALOG_MAX];
     char path[CAPTURE_PATH_MAX];
-    const char *title = ui_text("Output defaults", "默认输出", "Sortie par défaut");
-    if (!output_input(title, ui_text(
-            "Existing folder below /documents:", "/documents 下的已有文件夹：",
-            "Dossier existant sous /documents :"), capture->folder, folder))
-        return;
-    if (!output_input(title, ui_text(
-            "Filename (with .bmp):", "文件名（含 .bmp）：", "Nom du fichier (avec .bmp) :"),
-            capture->name, name))
-        return;
+    strcpy(folder, capture->folder);
+    strcpy(name, capture->name);
+    UiField fields[] = {
+        {.label = ui_text("Existing folder below /documents:", "/documents 下的已有文件夹：",
+            "Dossier existant sous /documents :"),
+         .type = UI_FIELD_TEXT, .text = folder, .capacity = sizeof(folder)},
+        {.label = ui_text("Filename (with .bmp):", "文件名（含 .bmp）：", "Nom du fichier (avec .bmp) :"),
+         .type = UI_FIELD_TEXT, .text = name, .capacity = sizeof(name)}
+    };
+    if (!ui_form(ui_text("Output defaults", "默认输出", "Sortie par défaut"),
+        fields, sizeof(fields) / sizeof(*fields))) return;
     if (capture_dialog_path(folder, name, path, sizeof(path))) {
         strcpy(capture->folder, folder);
         strcpy(capture->name, name);
-    } else show_msgbox("nCapture", ui_text(
+    } else ui_message("nCapture", ui_text(
         "Use a folder below /documents and a name without / or \\.",
         "请使用 /documents 下的文件夹，文件名不能含 / 或 \\。",
         "Dossier sous /documents ; nom sans / ni \\."));
@@ -387,7 +369,7 @@ int app_run(void) {
     Capture *capture = resident_install(CAPTURE_ID, NKITS_BUILD_ID, &storage,
         sizeof(storage), capture_tick, capture_event, &fresh, &error);
     if (!capture) {
-        if (!nl_isstartup()) show_msgbox("nCapture", error ? ui_error(error) :
+        if (!nl_isstartup()) ui_message("nCapture", error ? ui_error(error) :
             ui_text("Install failed.", "安装失败。", "Échec d'installation."));
         return 1;
     }
@@ -423,24 +405,19 @@ int app_run(void) {
                 if (selected == 0) {
                     char text[96];
                     int enabled = capture->enabled;
-                    ndialog_t *dialog = ndlg_create(ui_text(
-                        "Hotkey settings", "快捷键设置", "Réglage du raccourci"));
-                    if (!dialog) {
-                        show_msgbox("nCapture", ui_text(
-                            "Cannot open settings.", "无法打开设置。", "Réglages indisponibles."));
-                        continue;
-                    }
-                    ndlg_add_checkbox(dialog, ui_text(
-                        "Enable Ctrl+.", "启用 Ctrl+.", "Activer Ctrl+."), &enabled);
-                    ndlg_add_label(dialog, ui_text(
-                        "Enter: Save As. Esc: close preview.",
-                        "Enter：另存为。Esc：关闭预览。",
-                        "Enter : sauver. Esc : fermer l'aperçu."));
+                    UiField fields[] = {
+                        {.label = ui_text("Enable Ctrl+.", "启用 Ctrl+.", "Activer Ctrl+."),
+                         .type = UI_FIELD_CHECK, .value = &enabled},
+                        {.label = ui_text("Enter: Save As. Esc: close preview.",
+                            "Enter：另存为。Esc：关闭预览。",
+                            "Enter : sauver. Esc : fermer l'aperçu."), .type = UI_FIELD_LABEL},
+                        {.label = text, .type = UI_FIELD_LABEL}
+                    };
                     snprintf(text, sizeof(text), ui_text(
                         "Saved this boot: %u", "本次启动已保存：%u", "Sauvées ce démarrage : %u"),
                         capture->saved);
-                    ndlg_add_label(dialog, text);
-                    if (ui_show(dialog)) {
+                    if (ui_form(ui_text("Hotkey settings", "快捷键设置", "Réglage du raccourci"),
+                        fields, sizeof(fields) / sizeof(*fields))) {
                         if (enabled && !capture->frame_ready)
                             capture->frame_ready = preview_frame(capture);
                         capture->enabled = enabled ? capture->frame_ready : 0;
@@ -449,7 +426,7 @@ int app_run(void) {
                 else if (selected == 2) {
                     char text[3200];
                     status(capture, text, sizeof(text));
-                    show_msgbox("nCapture", text);
+                    ui_message("nCapture", text);
                 } else if (selected == 3)
                     ui_about("nCapture", "Copyright (c) 2013 Levak", "LGPL-2.0-or-later");
             }

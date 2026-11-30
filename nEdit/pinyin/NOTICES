@@ -1,0 +1,207 @@
+nEdit pinyin dictionary
+======================
+
+The module's source code follows the repository's GPL-3.0-or-later license.
+LICENSE-GPL-3.0 is a byte-for-byte copy of the repository LICENSE. The separately
+licensed dictionary sources and their attribution notices are listed below.
+
+Standalone module usage
+-----------------------
+
+nedit-pinyin.tns contains both the IME code and its dictionary. Install it in the
+same calculator folder as nedit.tns and/or nedit-legacy.tns. No separate runtime
+dictionary file or network access is needed.
+
+Press Flag in the editor to cycle input methods. In pinyin mode:
+
+* Type a-z as joined whole-phrase pinyin; v represents ü.
+* An apostrophe enforces a syllable boundary (xi'an versus xian).
+* Space or Enter selects the highlighted candidate; 1..5 selects directly.
+* Left/Right changes candidate pages; Up/Down changes the selection.
+* Backspace edits the preedit; Esc cancels it.
+* Editor commands (including Save, menus and settings) first commit the selected
+  candidate, then run normally. A failed insertion or unmatched preedit keeps the
+  composition and blocks the command. Edit it or press Esc to cancel; Enter does
+  not insert unmatched pinyin as raw ASCII.
+
+The engine accepts at most 31 joined ASCII letters and 62 preedit bytes including
+apostrophes (plus the terminating NUL). Dictionary words contain at most 10 Chinese
+characters. If no whole-key candidate exists, the engine joins source-ranked
+dictionary words using the fewest segments, preferring longer first segments on
+ties. Apostrophe boundaries remain mandatory inside every segment. This fallback
+offers one candidate of at most 31 Chinese characters; it does not invent word
+frequencies or require a runtime dictionary allocation.
+
+
+The dictionary is derived from the pinned upstream data below. Full upstream
+license texts are distributed alongside this file. Keep these notices and license
+files with source and binary redistributions of the dictionary.
+
+Offline generation (Python 3.9 or newer, standard library only)
+------------------------------------------------------------
+
+From nEdit/pinyin:
+
+    python3 tools/generate.py --output build/dictionary.inc
+
+Generation reads only data/*.gz and data/sources.json. It checks the SHA-256 of
+each decompressed source before parsing it. It never accesses the network. The
+output has no timestamps or machine-specific paths and is replaced atomically.
+Normal builds must not invoke tools/refresh.py.
+
+Optional re-download of the SAME pinned sources and licenses:
+
+    python3 tools/refresh.py
+
+The refresh command downloads individual raw files, not repository clones. Its
+URLs and expected source/license hashes are in data/sources.json. Gzip uses
+compression level 9, mtime=0 and an empty stored filename. The recorded gzip hashes
+identify the vendored snapshots; compressed bytes may differ with a different
+zlib implementation. Decompressed hashes, not compressor-specific bytes, define
+the source inputs. To update upstream revisions, deliberately change the URLs
+and hashes in the manifest and update this notice together.
+
+Corpus and ranking
+------------------
+
+* Single characters: every U+4E00..U+9FFF character in pinyin-data/pinyin.txt that
+  Python's strict gb2312 encoder accepts and the traditional-only filter below
+  accepts. All published readings are retained after normalization; no curated
+  character list or frequency threshold limits coverage.
+* Phrases: intersect phrase-pinyin-data/large_pinyin.txt with the positive-frequency
+  full-word vocabulary in jieba/dict.txt. This provides a substantial corpus
+  without loading every obscure unranked phrase alongside the editor on a 32 MB
+  calculator. It is not a hand-picked sample or a per-key top-N selection.
+  Text must contain 1..10 Chinese characters, each admitted by the same character
+  filter. Joined spellings must contain at most 31 ASCII letters. Unsupported
+  spellings are omitted rather than guessed. All eligible source pronunciations
+  are retained, not independent substitutions of polyphonic characters.
+* Simplified filtering: parse OpenCC TSCharacters.txt and reject a character if
+  it is a traditional-side key with no identical simplified-side alternative.
+  Reject an entire phrase containing any rejected character, consistently for
+  every source. Identity alternatives remain valid shared/ambiguous characters
+  (for example, context-dependent simplifications); this is not full contextual
+  OpenCC conversion. No traditional phrase is silently converted with its old
+  pronunciation. Restricting all output to GB2312 additionally excludes most
+  traditional-only and rare extension forms.
+* Frequency: use the exact positive integer frequency of each full output text
+  in jieba/dict.txt. If a text occurs more than once, use its greatest published
+  frequency. Single characters absent from that source have frequency 0; phrases
+  without positive frequency are excluded. There is no invented frequency,
+  codepoint order masquerading as frequency, or hand-tuned priority.
+  Within each key, sort by descending frequency, then UTF-8 text bytes, then the
+  numeric syllable-boundary mask. Frequency ranks candidates, not key order.
+* Normalize to lowercase, remove combining tone marks, and map u-diaeresis to v
+  before removing those marks. Source whitespace and ASCII/curly apostrophes
+  delimit syllables. Thus xi'an and xi an have joined key xian, boundary bit 1.
+  Other non-ASCII/non-letter spellings are excluded. Duplicate text plus boundary
+  mask is removed within each key, including tone-only pronunciation duplicates.
+  No per-key candidate cap is applied; the consumer pages the complete range.
+
+C include contract
+------------------
+
+The consumer defines PinyinWord and PinyinKey with uint32_t fields before
+including build/dictionary.inc. The include declares only read-only arrays:
+
+    static const char pinyin_strings[];
+    static const PinyinWord pinyin_words[];  /* {text, boundaries} */
+    static const PinyinKey pinyin_keys[];    /* {key, first, count} */
+
+text and key are byte offsets into pinyin_strings, whose UTF-8 candidate strings
+and lowercase ASCII joined keys are NUL-terminated and interned. Every byte,
+including NULs and ASCII, is emitted as a three-digit C octal escape, avoiding
+source encoding, adjacent hex digit and quoting ambiguities. The C literal adds
+one harmless final NUL after the stored string pool.
+
+pinyin_keys is sorted bytewise by joined ASCII spelling. first/count select a
+contiguous ranked range in pinyin_words. The boundaries field marks INTERNAL
+syllable breaks: bit i means a break after key offset i+1; there is no terminal
+break bit. For xi'an, the key is xian and boundaries is 1u << 1. Neither record
+contains pointers or runtime-allocated data. Counts, offsets and masks are
+32-bit; no candidates are truncated to fit a screen page.
+
+Pinned primary sources
+----------------------
+
+1. mozillazg/pinyin-data, pinyin.txt, version 0.16.0
+   Commit: fe29ad32bdf352b31a02b9936e537f575432e9a6
+   Project: https://github.com/mozillazg/pinyin-data
+   Format and upstream provenance:
+   https://github.com/mozillazg/pinyin-data/blob/fe29ad32bdf352b31a02b9936e537f575432e9a6/README.md
+   Raw source:
+   https://raw.githubusercontent.com/mozillazg/pinyin-data/fe29ad32bdf352b31a02b9936e537f575432e9a6/pinyin.txt
+   Vendored: data/pinyin.txt.gz (unmodified source after decompression)
+   Raw SHA-256:
+   2342a6f98c85dbc3c8d26aef31744876a36326c6466e51e9a0f16898c36c2011
+   Gzip SHA-256:
+   e574ccb81ca0dd84a28b5326e68880739ffee6a45b88d1d5e621b2f2e6b46103
+   License: MIT, Copyright (c) 2016 mozillazg; see LICENSE.pinyin-data.
+   This is upstream's merged character dataset. Its README identifies Unihan,
+   the General Standard Chinese Characters tables, upstream corrections and
+   other pronunciation sources; those origins are not independent nEdit inputs.
+
+2. mozillazg/phrase-pinyin-data, large_pinyin.txt, version 0.20.1
+   Commit: 99b9fa87503f6598c94dd7c083c170b71675410b
+   Project: https://github.com/mozillazg/phrase-pinyin-data
+   Format and upstream provenance:
+   https://github.com/mozillazg/phrase-pinyin-data/blob/99b9fa87503f6598c94dd7c083c170b71675410b/README.md
+   Raw source:
+   https://raw.githubusercontent.com/mozillazg/phrase-pinyin-data/99b9fa87503f6598c94dd7c083c170b71675410b/large_pinyin.txt
+   Vendored: data/large_pinyin.txt.gz (unmodified source after decompression)
+   Raw SHA-256:
+   6d88cd05ad11fcd4f855eea2a5a9c639a3c2edc3ea754d2ab402ba128dbe3d2b
+   Gzip SHA-256:
+   86756afc296970dcd76f1459f0e491d9fa23a9b829eaec71dc9534e8364d72e2
+   License: MIT, Copyright (c) 2017 mozillazg; see LICENSE.phrase-pinyin-data.
+   Upstream documents this aggregate as zdic_cibs + zdic_cybs + cc_cedict +
+   pinyin + di + overwrite. We preserve upstream's declared license and credit
+   those documented origins rather than claiming nEdit authored the data.
+
+3. fxsjy/jieba, jieba/dict.txt
+   Commit: 67fa2e36e72f69d9134b8a1037b83fbb070b9775
+   Project: https://github.com/fxsjy/jieba
+   Raw source:
+   https://raw.githubusercontent.com/fxsjy/jieba/67fa2e36e72f69d9134b8a1037b83fbb070b9775/jieba/dict.txt
+   Vendored: data/jieba-dict.txt.gz (unmodified source after decompression)
+   Raw SHA-256:
+   7197c3211ddd98962b036cdf40324d1ea2bfaa12bd028e68faa70111a88e12a8
+   Gzip SHA-256:
+   35e47c1fb9baf2a351a179afb8c22878caa0305e7294c855f05af524f46d51a3
+   License: MIT, Copyright (c) 2013 Sun Junyi; see LICENSE.jieba.
+   Rows contain word, integer frequency and part-of-speech. Only the first two
+   fields are used. Jieba provides frequencies, not guessed pronunciations.
+
+4. BYVoid/OpenCC, data/dictionary/TSCharacters.txt
+   Commit: 1a06fa49541db0e24bebd6a314e4500957b28ad2
+   Project: https://github.com/BYVoid/OpenCC
+   Raw source:
+   https://raw.githubusercontent.com/BYVoid/OpenCC/1a06fa49541db0e24bebd6a314e4500957b28ad2/data/dictionary/TSCharacters.txt
+   Vendored: data/TSCharacters.txt.gz (unmodified source after decompression)
+   Raw SHA-256:
+   9ff46a7d30e5765375eb13d33f2b03a34d298913caf2b120380679f33ae1642d
+   Gzip SHA-256:
+   f644e2e4c9df936330748eef0fd5763a19f8be717aa75604370a358eefd91041
+   License: Apache-2.0; see LICENSE.OpenCC. The upstream dictionary header
+   explicitly identifies that license and its tab-separated key/value format.
+   nEdit uses the table to exclude traditional-only forms, not as a conversion
+   runtime. The compressed source is unchanged; the emitted nEdit dictionary is
+   a filtered, normalized and frequency-sorted transformation as described above.
+
+License download URLs and SHA-256 values are also pinned in data/sources.json.
+The LICENSE.* files are byte-for-byte copies of each upstream LICENSE at the
+corresponding revision, including their copyright and attribution notices.
+
+Ndless loader argument contract
+------------------------------
+
+The module is invoked with nl_exec(path, 1, {option}). Ndless prepends argv[0]
+itself, so the module receives argc == 2, argv[0] == path, argv[1] == option.
+The option carries a trusted pointer to a caller-owned ImeHost in the same native
+address space. The caller keeps it alive for the complete synchronous invocation.
+Argument syntax and alignment are checked before the host's ABI, size and callbacks.
+Passing a duplicate program name as an explicit argument would be incorrect.
+The syscall forwards argsn/args to ld_exec_with_args:
+https://github.com/ndless-nspire/Ndless/blob/e52415fb568e92cd36ed049067b3e9c2727b84af/ndless/src/resources/syscalls.c#L120-L122
+The loader sets argc = 1 + argsn, prepends the program path and calls the entry:
+https://github.com/ndless-nspire/Ndless/blob/e52415fb568e92cd36ed049067b3e9c2727b84af/ndless/src/resources/ploaderhook.c#L357-L397

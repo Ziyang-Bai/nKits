@@ -109,7 +109,6 @@ static bool test_edit_navigation_and_save(void) {
     long_line[sizeof(long_line) - 1] = '\0';
     for (index = 0; index < sizeof(long_line) - 1; ++index)
         CHECK(editor_insert_character(&editor, (uint32_t)long_line[index]));
-    CHECK(editor.left_column > 0);
     CHECK(text_buffer_delete(&buffer, editor.cursor_offset - 10, 10));
     editor.cursor_offset -= 10;
     editor_ensure_visible(&editor);
@@ -379,17 +378,15 @@ static bool test_unicode_columns(void) {
     CHECK(editor_move(&editor, EDIT_MOVE_DOCUMENT_END));
     CHECK(editor.cursor_offset == sizeof(text) - 1);
     CHECK(!editor_move(&editor, EDIT_MOVE_DOCUMENT_END));
-    for (index = 0; index < NEDIT_VISIBLE_COLUMNS + 5; ++index)
+    for (index = 0; index < 50; ++index)
         CHECK(editor_insert_character(&editor, 0x03b1));
-    CHECK(editor_column(&editor) == NEDIT_VISIBLE_COLUMNS + 5);
-    CHECK(editor.left_column == 6);
+    CHECK(editor_column(&editor) == 50);
     CHECK(editor_move(&editor, EDIT_MOVE_HOME));
-    CHECK(editor.cursor_offset == 22 && editor.left_column == 0);
+    CHECK(editor.cursor_offset == 22 && editor_column(&editor) == 0);
     CHECK(editor_move(&editor, EDIT_MOVE_END));
-    CHECK(editor.left_column == 6);
     CHECK(editor_move(&editor, EDIT_MOVE_UP));
-    CHECK(editor.cursor_offset == 21 && editor.left_column == 4);
-    CHECK(editor.preferred_column == NEDIT_VISIBLE_COLUMNS + 5);
+    CHECK(editor.cursor_offset == 21 && editor_column(&editor) == 4);
+    CHECK(editor.preferred_column == 50);
     text_buffer_close(&buffer);
     remove(INPUT_PATH);
     return true;
@@ -403,16 +400,15 @@ static bool test_measured_viewport(void) {
     CHECK(text_buffer_open(&buffer, INPUT_PATH));
     editor_init(&editor, &buffer);
     editor.visible_rows = 2;
-    editor.visible_columns = 3;
     CHECK(editor_move(&editor, EDIT_MOVE_END));
-    CHECK(editor_column(&editor) == 6 && editor.left_column == 4);
+    CHECK(editor_column(&editor) == 6);
     CHECK(editor_move(&editor, EDIT_MOVE_PAGE_DOWN));
     CHECK(editor_line_number(&editor) == 3 && editor_column(&editor) == 6);
     CHECK(editor.top_offset == 7);
     CHECK(editor_move(&editor, EDIT_MOVE_PAGE_UP));
     CHECK(editor_line_number(&editor) == 1 && editor.top_offset == 0);
     CHECK(editor_move(&editor, EDIT_MOVE_HOME));
-    CHECK(editor.left_column == 0);
+    CHECK(editor_column(&editor) == 0);
     text_buffer_close(&buffer);
     remove(INPUT_PATH);
     return true;

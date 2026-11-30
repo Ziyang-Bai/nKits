@@ -7,12 +7,11 @@ extern uint32_t app_locale;
 
 #define L(zh, en, fr) (app_locale == 2 ? (fr) : app_locale == 1 ? (en) : (zh))
 
-#define TXT_ENTER_CONTINUE L("Enter继续", "Enter to continue", "Enter pour continuer")
 #define TXT_ESC_OR_ENTER_BACK L("Esc/Enter返回", "Esc/Enter back", "Esc/Enter retour")
 #define TXT_ESC_OR_ENTER_STAY L("Esc/Enter停在此页", "Esc/Enter stay here", "Esc/Enter rester ici")
 #define TXT_HOME_BROWSE_DOCS L("0浏览文档", "0 Browse files", "0 Parcourir les fichiers")
 #define TXT_SETTINGS L("(-)设置", "(-) Settings", "(-) Réglages")
-#define TXT_SEARCH_MODE_HINT L("Enter/下 下一处 上 上一处 Esc结束 H:提示", "Enter/Down next Up prev Esc end H:tips", "Enter/Bas suiv. Haut préc. Esc fin H:aide")
+#define TXT_SEARCH_MODE_HINT L("Enter/下下一处 上上一处 Esc结束 H提示", "Enter/Down next Up prev Esc end H:tips", "Enter/Bas suiv. Haut préc. Esc fin H:aide")
 #define TXT_SEARCH_NOT_FOUND L("没有找到这个词", "No matches", "Aucun résultat")
 #define TXT_SEARCH_NO_NEXT L("没有找到下一个", "No next match", "Aucun résultat suivant")
 #define TXT_SEARCH_NO_PREV L("没有找到上一个", "No previous match", "Aucun résultat précédent")

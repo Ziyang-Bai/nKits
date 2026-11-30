@@ -2,6 +2,7 @@
 #include "app_language.h"
 #include "app_strings.h"
 #include "interface.h"
+#include "../common/ui.h"
 #include <stdio.h>
 #include <string.h>
 
@@ -108,12 +109,12 @@ int settings_menu(Gc gc, AppState *app, const char *data_dir, Reader *r) {
         margin_labels[0] = L("窄", "Narrow", "Étroite");
         margin_labels[1] = L("宽", "Wide", "Large");
         t = &ui_themes[app->theme];
-        snprintf(items[0], sizeof(items[0]), L("1. 字号: %s/%s/%s  当前:%s", "1. Font: %s/%s/%s [%s]", "1. Taille : %s/%s/%s [%s]"),
-                 font_labels[0], font_labels[1], font_labels[2], font_labels[app->font_choice]);
-        snprintf(items[1], sizeof(items[1]), L("2. 主题: %s/%s/%s  当前:%s", "2. Theme: %s/%s/%s [%s]", "2. Thème : %s/%s/%s [%s]"),
-                 theme_labels[0], theme_labels[1], theme_labels[2], theme_labels[app->theme]);
-        snprintf(items[2], sizeof(items[2]), L("3. 边距: %s/%s  当前:%s", "3. Margin: %s/%s [%s]", "3. Marges : %s/%s [%s]"),
-                 margin_labels[0], margin_labels[1], margin_labels[app->margin_choice ? 1 : 0]);
+        snprintf(items[0], sizeof(items[0]), L("1. 字号: %s", "1. Font: %s", "1. Taille : %s"),
+                 font_labels[app->font_choice]);
+        snprintf(items[1], sizeof(items[1]), L("2. 主题: %s", "2. Theme: %s", "2. Thème : %s"),
+                 theme_labels[app->theme]);
+        snprintf(items[2], sizeof(items[2]), L("3. 边距: %s", "3. Margin: %s", "3. Marges : %s"),
+                 margin_labels[app->margin_choice ? 1 : 0]);
         snprintf(items[3], sizeof(items[3]), L("4. 章节规则: 自定义%lu条", "4. Chapter rules: %lu", "4. Règles de chapitre : %lu"),
                  (unsigned long)app->chapter_rules.count);
         snprintf(items[4], sizeof(items[4]), "%s", L("5. 关于", "5. About", "5. À propos"));
@@ -125,11 +126,11 @@ int settings_menu(Gc gc, AppState *app, const char *data_dir, Reader *r) {
         gui_gc_begin(gc);
         ui_draw_header(gc, t, L("阅读设置", "Reader settings", "Réglages de lecture"));
         for (int i = 0; i < 8; ++i) {
-            int y = 29 + i * 23;
+            int y = UI_LIST_Y + i * UI_ROW_HEIGHT;
             ui_draw_row(gc, t, y, items[i], i == sel);
         }
-        ui_draw_footer(gc, t, L("1-8直达  左右/Enter执行  Esc返回", "1-8 select  Left/Right/Enter  Esc back", "1-8 choisir  G/D/Enter  Esc retour"));
-        gui_gc_finish(gc);
+        ui_draw_footer(gc, t, L("1-8直达 左右/Enter更改 Esc返回", "1-8 select L/R/Enter change Esc back", "1-8 choisir G/D/Enter modifier Esc retour"));
+        ui_gc_finish(gc);
         gui_gc_blit_to_screen(gc);
         key = wait_key(); wait_release();
         if (key == 1) sel = sel > 0 ? sel - 1 : 7;
