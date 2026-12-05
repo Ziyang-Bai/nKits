@@ -223,11 +223,26 @@ static size_t lookup_options(const PinyinMatch *match, const PinyinKey *entry,
     return view->total;
 }
 
+static void compose_parts(const uint32_t *words, const unsigned char *next,
+        size_t length, char *text, size_t capacity, ImeView *view) {
+    size_t start, used = 0;
+    for (start = 0; start < length; start = next[start]) {
+        const char *word = word_text(words[start]);
+        size_t size = strlen(word);
+        if (size >= capacity - used) return;
+        memcpy(text + used, word, size);
+        used += size;
+    }
+    text[used] = '\0';
+    view->candidates[0] = text;
+    view->count = view->total = 1;
+}
+
 static void lookup_parts(const char *key, size_t length, uint32_t boundaries, ImeView *view) {
     static char text[PINYIN_MAX_LETTERS * 3 + 1];
-    const char *words[PINYIN_MAX_LETTERS];
+    uint32_t words[PINYIN_MAX_LETTERS];
     unsigned char parts[PINYIN_MAX_LETTERS + 1], next[PINYIN_MAX_LETTERS];
-    size_t start = length, used = 0;
+    size_t start = length;
     memset(parts, 255, sizeof(parts));
     parts[length] = 0;
     while (start) {
@@ -246,7 +261,7 @@ static void lookup_parts(const char *key, size_t length, uint32_t boundaries, Im
             mask = (boundaries >> start) & (((uint32_t)1 << (count - 1)) - 1);
             for (i = entry->first; i < (size_t)entry->first + entry->count; ++i) {
                 if ((pinyin_words[i].boundaries & mask) != mask) continue;
-                words[start] = word_text(pinyin_words[i].rank);
+                words[start] = pinyin_words[i].rank;
                 parts[start] = (unsigned char)(parts[end] + 1);
                 next[start] = (unsigned char)end;
                 break;
@@ -255,23 +270,14 @@ static void lookup_parts(const char *key, size_t length, uint32_t boundaries, Im
     }
     if (parts[0] == 255) return;
     /* Prefer whole dictionary words, then longer words on equal-length paths. */
-    for (start = 0; start < length; start = next[start]) {
-        size_t size = strlen(words[start]);
-        if (size >= sizeof(text) - used) return;
-        memcpy(text + used, words[start], size);
-        used += size;
-    }
-    text[used] = '\0';
-    view->candidates[0] = text;
-    view->count = 1;
-    view->total = 1;
+    compose_parts(words, next, length, text, sizeof(text), view);
 }
 
 static void lookup_option_parts(const PinyinMatch *match, ImeView *view) {
     static char text[PINYIN_MAX_LETTERS * 3 + 1];
     uint32_t words[PINYIN_MAX_LETTERS], best[PINYIN_MAX_LETTERS + 1];
     unsigned char parts[PINYIN_MAX_LETTERS + 1], next[PINYIN_MAX_LETTERS];
-    size_t start = match->length, end, used = 0;
+    size_t start = match->length, end;
     memset(parts, 255, sizeof(parts));
     parts[start] = 0;
     while (start) {
@@ -287,16 +293,7 @@ static void lookup_option_parts(const PinyinMatch *match, ImeView *view) {
         }
     }
     if (parts[0] == 255) return;
-    for (start = 0; start < match->length; start = next[start]) {
-        const char *word = word_text(words[start]);
-        size_t size = strlen(word);
-        if (size >= sizeof(text) - used) return;
-        memcpy(text + used, word, size);
-        used += size;
-    }
-    text[used] = '\0';
-    view->candidates[0] = text;
-    view->count = view->total = 1;
+    compose_parts(words, next, match->length, text, sizeof(text), view);
 }
 
 void pinyin_lookup(const char *preedit, size_t page, const PinyinOptions *options, ImeView *view) {
