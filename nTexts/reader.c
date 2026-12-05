@@ -276,33 +276,36 @@ static int manage_bookmarks(Reader *r) {
     uint16_t labels[MAX_BOOKMARKS][72];
     uint16_t blank[16];
     char prefix[24];
-    int backfilled = 0;
-    int i, pick;
-    if (!r->book.bookmark_count) {
-        app_message(r->gc, r->app, L("书签", "Bookmarks", "Signets"), L("暂无书签", "No bookmarks", "Aucun signet"));
-        return 0;
-    }
-    ui_utf8_to_u16(L("（空白）", "(blank)", "(vide)"), blank, (int)(sizeof(blank) / sizeof(blank[0])));
-    for (i = 0; i < (int)r->book.bookmark_count; ++i) {
-        Bookmark *bookmark = &r->book.bookmarks[i];
-        uint32_t percent = r->text.size ?
-            (uint32_t)(((uint64_t)bookmark->position.byte_offset * 100u) / r->text.size) : 0;
-        size_t length;
-        if (!bookmark->excerpt[0]) {
-            text_make_excerpt(&r->text, bookmark->position, bookmark->excerpt, EXCERPT_LEN);
-            if (bookmark->excerpt[0]) backfilled = 1;
+    int selected = 0, top = 0;
+    for (;;) {
+        int backfilled = 0;
+        int i, pick;
+        if (!r->book.bookmark_count) {
+            app_message(r->gc, r->app, L("书签", "Bookmarks", "Signets"), L("暂无书签", "No bookmarks", "Aucun signet"));
+            return 0;
         }
-        snprintf(prefix, sizeof(prefix), "%02d %lu%% ", i + 1, (unsigned long)percent);
-        length = (size_t)ui_utf8_to_u16(prefix, labels[i],
-                                    (int)(sizeof(labels[i]) / sizeof(labels[i][0])));
-        length = append_u16(labels[i], sizeof(labels[i]) / sizeof(labels[i][0]), length,
-                            bookmark->excerpt[0] ? bookmark->excerpt : blank);
-        (void)length;
-    }
-    if (backfilled) save_reader(r);
-    pick = choose_u16_list(r->gc, r->app, L("管理书签", "Bookmarks", "Signets"), labels[0],
-                           sizeof(labels[0]) / sizeof(labels[0][0]), r->book.bookmark_count);
-    if (pick >= 0) {
+        ui_utf8_to_u16(L("（空白）", "(blank)", "(vide)"), blank, (int)(sizeof(blank) / sizeof(blank[0])));
+        for (i = 0; i < (int)r->book.bookmark_count; ++i) {
+            Bookmark *bookmark = &r->book.bookmarks[i];
+            uint32_t percent = r->text.size ?
+                (uint32_t)(((uint64_t)bookmark->position.byte_offset * 100u) / r->text.size) : 0;
+            size_t length;
+            if (!bookmark->excerpt[0]) {
+                text_make_excerpt(&r->text, bookmark->position, bookmark->excerpt, EXCERPT_LEN);
+                if (bookmark->excerpt[0]) backfilled = 1;
+            }
+            snprintf(prefix, sizeof(prefix), "%02d %lu%% ", i + 1, (unsigned long)percent);
+            length = (size_t)ui_utf8_to_u16(prefix, labels[i],
+                                        (int)(sizeof(labels[i]) / sizeof(labels[i][0])));
+            length = append_u16(labels[i], sizeof(labels[i]) / sizeof(labels[i][0]), length,
+                                bookmark->excerpt[0] ? bookmark->excerpt : blank);
+            (void)length;
+        }
+        if (backfilled) save_reader(r);
+        pick = choose_list_rows(r->gc, r->app, L("管理书签", "Bookmarks", "Signets"), NULL, labels[0],
+                               sizeof(labels[0]) / sizeof(labels[0][0]), r->book.bookmark_count,
+                               -1, &selected, &top);
+        if (pick < 0) return 0;
         const char *actions[] = {L("跳转", "Go to", "Aller à"), L("删除", "Delete", "Supprimer"), L("取消", "Cancel", "Annuler")};
         int ans = choose_list(r->gc, r->app, L("书签操作", "Bookmark action", "Action sur le signet"), actions, 3);
         if (ans == 0) {
@@ -316,7 +319,6 @@ static int manage_bookmarks(Reader *r) {
             save_reader(r);
         }
     }
-    return 0;
 }
 
 static int query_from_user(Reader *r, uint16_t *query) {
@@ -378,18 +380,20 @@ static int do_search(Reader *r, int direction, int reuse) {
     return 1;
 }
 
-static void do_chapter_jump(Reader *r) {
+static int do_chapter_jump(Reader *r) {
     int pick;
     const char *title;
     if (!r->index.chapter_count) {
         app_message(r->gc, r->app, TXT_CHAPTER_DIRECTORY, TXT_NO_CHAPTERS);
-        return;
+        return 0;
     }
     title = r->index.chapters_truncated ? TXT_CHAPTER_DIRECTORY_LIMIT : TXT_CHAPTER_DIRECTORY;
     pick = choose_u16_list(r->gc, r->app, title, r->index.chapters[0].title,
                            sizeof(r->index.chapters[0]) / sizeof(r->index.chapters[0].title[0]),
                            (int)r->index.chapter_count);
-    if (pick >= 0) reader_goto(r, r->index.chapters[pick].position);
+    if (pick < 0) return 0;
+    reader_goto(r, r->index.chapters[pick].position);
+    return 1;
 }
 
 static void reader_chapter_step(Reader *r, int direction) {
@@ -398,26 +402,32 @@ static void reader_chapter_step(Reader *r, int direction) {
         reader_goto(r, pos);
 }
 
-static void do_jump(Reader *r) {
+static int do_jump(Reader *r) {
     const char *items[] = {L("百分比", "Percent", "Pourcentage"), L("页码", "Page", "Page"),
                            L("物理行号", "Source line", "Ligne source"), TXT_CHAPTER_DIRECTORY};
-    int pick = choose_list(r->gc, r->app, L("跳转", "Go to", "Aller à"), items, 4);
-    int value = 0;
-    if (pick < 0) return;
-    if (pick == 0) {
-        value = (int)percent_for_reader(r);
-        if (show_1numeric_input(L("跳转", "Go to", "Aller à"), "", L("百分比 0-100", "Percent 0-100", "Pourcentage 0-100"), &value, 0, 100))
+    int selected = 0, top = 0;
+    for (;;) {
+        int pick = choose_list_rows(r->gc, r->app, L("跳转", "Go to", "Aller à"),
+                                    items, NULL, 0, 4, -1, &selected, &top);
+        int value;
+        if (pick < 0) return 0;
+        if (pick == 0) {
+            value = (int)percent_for_reader(r);
+            if (!show_1numeric_input(L("跳转", "Go to", "Aller à"), "", L("百分比 0-100", "Percent 0-100", "Pourcentage 0-100"), &value, 0, 100))
+                continue;
             reader_goto(r, index_position_for_percent(&r->index, value));
-    } else if (pick == 1) {
-        value = (int)r->page + 1;
-        if (show_1numeric_input(L("跳转", "Go to", "Aller à"), "", L("页码", "Page", "Page"), &value, 1, (int)r->index.page_count))
+        } else if (pick == 1) {
+            value = (int)r->page + 1;
+            if (!show_1numeric_input(L("跳转", "Go to", "Aller à"), "", L("页码", "Page", "Page"), &value, 1, (int)r->index.page_count))
+                continue;
             reader_goto(r, index_position_for_page(&r->index, (uint32_t)value - 1));
-    } else if (pick == 2) {
-        value = (int)r->top.source_line;
-        if (show_1numeric_input(L("跳转", "Go to", "Aller à"), "", L("原始物理行号", "Source line", "Ligne source"), &value, 1, (int)r->index.total_source_lines))
+        } else if (pick == 2) {
+            value = (int)r->top.source_line;
+            if (!show_1numeric_input(L("跳转", "Go to", "Aller à"), "", L("原始物理行号", "Source line", "Ligne source"), &value, 1, (int)r->index.total_source_lines))
+                continue;
             reader_goto(r, position_for_line_exact(r, (uint32_t)value));
-    } else {
-        do_chapter_jump(r);
+        } else if (!do_chapter_jump(r)) continue;
+        return 1;
     }
 }
 
@@ -504,6 +514,7 @@ static int choose_encoding(Reader *r) {
 }
 
 static int reader_menu(Reader *r) {
+    int selected = 0, top = 0;
     for (;;) {
         const char *items[] = {
             L("1. 添加书签", "1. Add bookmark", "1. Ajouter un signet"),
@@ -518,24 +529,25 @@ static int reader_menu(Reader *r) {
             L("0. 文本编码", "0. Text encoding", "0. Encodage du texte")
         };
         int pick = choose_list_rows(r->gc, r->app, L("功能菜单", "Reader menu", "Menu de lecture"),
-                                    items, NULL, 0, 10, 9);
+                                    items, NULL, 0, 10, 9, &selected, &top);
         if (pick < 0) return 0;
         if (pick == 8) return -1;
         if (pick == 0) add_bookmark(r);
         else if (pick == 1) {
             if (manage_bookmarks(r) > 0) return 0;
         }
-        else if (pick == 2) { do_search(r, 1, 0); return 0; }
-        else if (pick == 3) { do_search(r, 1, 1); return 0; }
-        else if (pick == 4) { do_search(r, -1, 1); return 0; }
-        else if (pick == 5) { do_jump(r); return 0; }
+        else if (pick == 2) { if (do_search(r, 1, 0)) return 0; }
+        else if (pick == 3) { if (do_search(r, 1, 1)) return 0; }
+        else if (pick == 4) { if (do_search(r, -1, 1)) return 0; }
+        else if (pick == 5) { if (do_jump(r)) return 0; }
         else if (pick == 6) {
             if (settings_menu(r->gc, r->app, r->data_dir, r) < 0) return -1;
         } else if (pick == 7) {
             file_info(r);
         } else if (pick == 9) {
-            if (choose_encoding(r) < 0) return -1;
-            return 0;
+            int result = choose_encoding(r);
+            if (result < 0) return -1;
+            if (result > 0) return 0;
         }
     }
 }

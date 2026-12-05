@@ -185,6 +185,7 @@ static int wait_browser_key(void) {
 static char *browse_for_file(Ui *ui, const char *initial_path) {
     BrowserItem *items;
     char directory[NHEX_PATH_MAX];
+    char parent_selection[BROWSER_NAME_MAX] = "";
     const char *documents = get_documents_dir();
     size_t count = 0;
     size_t selected = 0;
@@ -207,6 +208,10 @@ static char *browse_for_file(Ui *ui, const char *initial_path) {
         if (!browser_load_directory(directory, items, &count, sizeof(directory))) {
             ui_message("Open failed", "Cannot read this directory");
             break;
+        }
+        if (parent_selection[0]) {
+            selected = browser_find_item(items, count, parent_selection);
+            parent_selection[0] = '\0';
         }
         if (selected >= count) selected = count ? count - 1 : 0;
         if (top > selected) top = selected;
@@ -269,6 +274,7 @@ static char *browse_for_file(Ui *ui, const char *initial_path) {
             if (!strcmp(directory, documents)) {
                 break;
             }
+            snprintf(parent_selection, sizeof(parent_selection), "%s", base_name(directory));
             browser_parent_directory(directory, documents);
             selected = top = 0;
         }
@@ -408,6 +414,7 @@ char *ui_choose_file(Ui *ui, const char *initial_path, bool *create) {
             continue;
         }
         if (action == 100) action = (int)selected + 1;
+        if (action > 0) selected = (unsigned)action - 1;
         if (action == 1) {
             path = browse_for_file(ui, initial_path);
             if (path) return path;

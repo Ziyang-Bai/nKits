@@ -4,6 +4,7 @@
  */
 #include "image.h"
 #include "common/ui.h"
+#include "common/config_path.h"
 #include "version.h"
 
 #include <dirent.h>
@@ -297,6 +298,22 @@ static void save_last(App *app, const char *path) {
     fclose(file);
 }
 
+static void load_last(App *app) {
+    char legacy[PATH_SIZE];
+    FILE *file;
+    if (!join_path(legacy, app->documents, "nsee.cfg.tns") ||
+        !config_path(app->config, sizeof(app->config), app->documents, "nsee.cfg.tns", legacy))
+        return;
+    file = fopen(app->config, "rb");
+    if (file) {
+        size_t length = fread(app->last, 1, sizeof(app->last) - 1, file);
+        int extra = fgetc(file);
+        if (ferror(file) || extra != EOF) app->last[0] = 0;
+        else app->last[length] = 0;
+        fclose(file);
+    }
+}
+
 static float fit_zoom(const Image *image, const View *view) {
     float x = image->width / (float)UI_WIDTH;
     float y = image->height / (float)(view->fullscreen ? UI_HEIGHT : VIEW_HEIGHT);
@@ -364,30 +381,34 @@ static void draw_image(App *app, const Image *image, View *view, const char *pat
 }
 
 static int view_menu(App *app, const Image *image, View *view) {
-    const char *items[] = {
-        L("Fit to screen", "适合屏幕", "Ajuster à l'écran"),
-        L("Actual size (1:1)", "原始大小 (1:1)", "Taille réelle (1:1)"),
-        L("Toggle fullscreen", "切换全屏", "Basculer plein écran"),
-        L("Previous image", "上一张图片", "Image précédente"),
-        L("Next image", "下一张图片", "Image suivante"),
-        L("Help", "帮助", "Aide"),
-        L("About", "关于", "À propos"),
-        L("Back to browser", "返回浏览", "Retour aux dossiers"),
-        L("Resume image", "继续看图", "Reprendre l'image")
-    };
-    int choice = ui_menu(&app->canvas, title, items, sizeof(items) / sizeof(*items), 8);
-    switch (choice) {
-        case 0: view->zoom = fit_zoom(image, view); break;
-        case 1: view->zoom = 1; break;
-        case 2: view->fullscreen = !view->fullscreen; break;
-        case 3: return -1;
-        case 4: return 1;
-        case 5: help(app); break;
-        case 6: about(app); break;
-        case 7: return 2;
+    unsigned selected = 8;
+    for (;;) {
+        const char *items[] = {
+            L("Fit to screen", "适合屏幕", "Ajuster à l'écran"),
+            L("Actual size (1:1)", "原始大小 (1:1)", "Taille réelle (1:1)"),
+            L("Toggle fullscreen", "切换全屏", "Basculer plein écran"),
+            L("Previous image", "上一张图片", "Image précédente"),
+            L("Next image", "下一张图片", "Image suivante"),
+            L("Help", "帮助", "Aide"),
+            L("About", "关于", "À propos"),
+            L("Back to browser", "返回浏览", "Retour aux dossiers"),
+            L("Resume image", "继续看图", "Reprendre l'image")
+        };
+        int choice = ui_menu(&app->canvas, title, items, sizeof(items) / sizeof(*items), selected);
+        if (choice >= 0) selected = choice;
+        switch (choice) {
+            case 0: view->zoom = fit_zoom(image, view); break;
+            case 1: view->zoom = 1; break;
+            case 2: view->fullscreen = !view->fullscreen; break;
+            case 3: return -1;
+            case 4: return 1;
+            case 5: help(app); continue;
+            case 6: about(app); continue;
+            case 7: return 2;
+        }
+        clamp_view(image, view);
+        return 0;
     }
-    clamp_view(image, view);
-    return 0;
 }
 
 static int view_image(App *app, const Image *image, const char *path, bool previous, bool next) {
@@ -526,22 +547,27 @@ static void go_parent(App *app) {
 }
 
 static bool browser_menu(App *app) {
-    const char *items[] = {
-        L("Reload folder", "刷新文件夹", "Actualiser le dossier"),
-        L("Help", "帮助", "Aide"),
-        L("About", "关于", "À propos"),
-        L("File associations", "文件关联", "Associations"),
-        L("Home", "主页", "Accueil"),
-        L("Back", "返回", "Retour")
-    };
-    switch (ui_menu(&app->canvas, title, items, 6, 5)) {
-        case 0: load_directory(app); break;
-        case 1: help(app); break;
-        case 2: about(app); break;
-        case 3: register_extensions(app); break;
-        case 4: return false;
+    unsigned selected = 5;
+    for (;;) {
+        const char *items[] = {
+            L("Reload folder", "刷新文件夹", "Actualiser le dossier"),
+            L("Help", "帮助", "Aide"),
+            L("About", "关于", "À propos"),
+            L("File associations", "文件关联", "Associations"),
+            L("Home", "主页", "Accueil"),
+            L("Back", "返回", "Retour")
+        };
+        int choice = ui_menu(&app->canvas, title, items, 6, selected);
+        if (choice >= 0) selected = choice;
+        switch (choice) {
+            case 0: load_directory(app); break;
+            case 1: help(app); continue;
+            case 2: about(app); continue;
+            case 3: register_extensions(app); continue;
+            case 4: return false;
+        }
+        return true;
     }
-    return true;
 }
 
 static void browser(App *app) {
@@ -653,7 +679,7 @@ int main(int argc, char *argv[]) {
     documents = get_documents_dir();
     if (!documents || !*documents || !copy_path(app.documents, documents)) return 1;
     normalize_path(app.documents);
-    if (!join_path(app.config, app.documents, "nsee.cfg.tns")) app.config[0] = 0;
+    load_last(&app);
     if (argc > 0 && argv[0]) {
         const char *name = base_name(argv[0]);
         size_t length = strlen(name);
@@ -661,16 +687,6 @@ int main(int argc, char *argv[]) {
         if (length && length < sizeof(app.program)) {
             memcpy(app.program, name, length);
             app.program[length] = 0;
-        }
-    }
-    if (app.config[0]) {
-        FILE *file = fopen(app.config, "rb");
-        if (file) {
-            size_t length = fread(app.last, 1, sizeof(app.last) - 1, file);
-            int extra = fgetc(file);
-            if (ferror(file) || extra != EOF) app.last[0] = 0;
-            else app.last[length] = 0;
-            fclose(file);
         }
     }
     if (!lcd_init(SCR_320x240_565)) return 1;
@@ -715,6 +731,5 @@ int main(int argc, char *argv[]) {
     ui_canvas_close(&app.canvas);
     wait_no_key_pressed();
     lcd_init(SCR_TYPE_INVALID);
-    refresh_osscr();
     return 0;
 }

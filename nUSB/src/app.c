@@ -428,7 +428,8 @@ void app_handle(App *app, InputEvent event) {
         return;
     }
     if (app->view == APP_HELP || app->view == APP_ABOUT || app->view == APP_DETAILS) {
-        if (action == INPUT_BACK || action == INPUT_ENTER || action == INPUT_MENU) app->view = APP_BROWSER;
+        if (action == INPUT_BACK || action == INPUT_ENTER || action == INPUT_MENU)
+            app->view = app->view == APP_DETAILS ? APP_BROWSER : APP_MENU;
         else if (action == INPUT_UP && app->detail_scroll) --app->detail_scroll;
         else if (action == INPUT_DOWN && app->detail_scroll < 1024) ++app->detail_scroll;
         return;
@@ -477,12 +478,8 @@ void app_handle(App *app, InputEvent event) {
             if (app->view == APP_PICKER) restore_source(app);
             else app->running = false;
         } else {
-            StorageLocation parent;
-            browser_location(&app->browser, &parent);
-            storage_parent(&parent);
-            strcpy(app->browser.path, parent.path);
             if (app->browser.kind == STORAGE_USB) result = acquire(app);
-            if (result == FS_OK) result = browser_load(&app->browser, 0);
+            if (result == FS_OK) result = browser_parent(&app->browser);
             fs_result(app, result);
         }
         return;

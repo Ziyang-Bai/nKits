@@ -123,7 +123,7 @@ int app_run(int argc, char **argv) {
     }
     if (!startup) {
         menu(hide);
-        refresh_osscr();
+        wait_no_key_pressed();
     }
     if (fresh) _exit(0);
     return 0;

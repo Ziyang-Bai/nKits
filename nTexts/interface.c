@@ -188,10 +188,16 @@ int wait_key(void) {
 }
 
 int choose_list_rows(Gc gc, AppState *app, const char *title, const char **items,
-                            const uint16_t *first, size_t stride, int count, int zero_pick) {
-    int sel = 0, top = 0, key, visible = UI_VISIBLE_ROWS;
+                            const uint16_t *first, size_t stride, int count, int zero_pick,
+                            int *selection, int *scroll) {
+    int sel = selection ? *selection : 0, top = scroll ? *scroll : 0;
+    int key, result, visible = UI_VISIBLE_ROWS;
     const UiTheme *t = &ui_themes[app->theme];
     if (count <= 0) return -1;
+    if (sel >= count) sel = count - 1;
+    if (sel < 0) sel = 0;
+    if (top > sel) top = sel;
+    if (top + visible <= sel) top = sel - visible + 1;
     for (;;) {
         gui_gc_begin(gc);
         ui_draw_header(gc, t, title);
@@ -210,9 +216,9 @@ int choose_list_rows(Gc gc, AppState *app, const char *title, const char **items
         key = wait_key(); wait_release();
         if (key >= 21 && key <= 29) {
             int pick = key - 21;
-            if (pick < count) return pick;
+            if (pick < count) { sel = result = pick; break; }
         }
-        if (key == 12 && zero_pick >= 0) return zero_pick;
+        if (key == 12 && zero_pick >= 0) { sel = result = zero_pick; break; }
         if (key == 1) {
             sel = sel > 0 ? sel - 1 : count - 1;
             if (sel < top) top = sel;
@@ -221,18 +227,21 @@ int choose_list_rows(Gc gc, AppState *app, const char *title, const char **items
             sel = sel + 1 < count ? sel + 1 : 0;
             if (sel >= top + visible) top = sel - visible + 1;
             if (sel < top) top = sel;
-        } else if (key == 5) return sel;
-        else if (key == 6) return -1;
+        } else if (key == 5) { result = sel; break; }
+        else if (key == 6) { result = -1; break; }
     }
+    if (selection) *selection = sel;
+    if (scroll) *scroll = top;
+    return result;
 }
 
 int choose_list(Gc gc, AppState *app, const char *title, const char **items, int count) {
-    return choose_list_rows(gc, app, title, items, NULL, 0, count, -1);
+    return choose_list_rows(gc, app, title, items, NULL, 0, count, -1, NULL, NULL);
 }
 
 int choose_u16_list(Gc gc, AppState *app, const char *title, const uint16_t *first,
                            size_t stride, int count) {
-    return choose_list_rows(gc, app, title, NULL, first, stride, count, -1);
+    return choose_list_rows(gc, app, title, NULL, first, stride, count, -1, NULL, NULL);
 }
 
 int request_u16_input(const char *title, const char *message, const uint16_t *initial,

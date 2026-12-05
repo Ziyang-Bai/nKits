@@ -1,8 +1,12 @@
 #include "theme.h"
+#include "browser.h"
+#include "config_path.h"
 
 #include <assert.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static Theme theme;
 
@@ -97,8 +101,34 @@ static void transforms(void) {
     assert(seed == after);
 }
 
+static void migration(void) {
+    static const char config[] = "nKits ThemeEditor 1\n/documents/mytheme.theme.tns\n2 1 1 1\nthemeeditor\n";
+    char root[] = "/tmp/themeeditor-config-XXXXXX";
+    char legacy[512], path[512], directory[512], data[sizeof(config)];
+    assert(mkdtemp(root));
+    assert(browser_join_path(legacy, sizeof(legacy), root, "themeeditor.cfg"));
+    FILE *file = fopen(legacy, "wb");
+    assert(file && fwrite(config, 1, sizeof(config) - 1, file) == sizeof(config) - 1);
+    assert(!fclose(file));
+    assert(config_path(path, sizeof(path), root, "themeeditor.cfg", legacy));
+    assert(access(legacy, F_OK) == -1);
+    file = fopen(path, "rb");
+    assert(file && fread(data, 1, sizeof(data), file) == sizeof(config) - 1);
+    assert(!ferror(file) && !fclose(file));
+    assert(!memcmp(data, config, sizeof(config) - 1));
+    char retained[512];
+    assert(config_path(retained, sizeof(retained), root, "themeeditor.cfg", legacy));
+    assert(!strcmp(retained, path));
+    assert(!remove(path));
+    assert(browser_join_path(directory, sizeof(directory), root, "ndless/nkits"));
+    assert(!rmdir(directory));
+    assert(browser_join_path(directory, sizeof(directory), root, "ndless"));
+    assert(!rmdir(directory));
+    assert(!rmdir(root));
+}
+
 int main(void) {
-    compatibility(); transactional(); roundtrip(); transforms();
+    compatibility(); transactional(); roundtrip(); transforms(); migration();
     puts("theme format/state tests passed");
     return 0;
 }

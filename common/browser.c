@@ -15,6 +15,12 @@ bool browser_join_path(char *output, size_t capacity, const char *directory, con
     return true;
 }
 
+size_t browser_find_item(const BrowserItem *items, size_t count, const char *name) {
+    for (size_t i = 0; i < count; ++i)
+        if (!strcmp(items[i].name, name)) return i;
+    return 0;
+}
+
 static int compare_items(const void *left, const void *right) {
     const BrowserItem *a = (const BrowserItem *)left;
     const BrowserItem *b = (const BrowserItem *)right;

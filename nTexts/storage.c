@@ -2,6 +2,7 @@
 #include "app_log.h"
 #include "crc32.h"
 #include "file_replace.h"
+#include "../common/config_path.h"
 #include <libndls.h>
 #include <errno.h>
 #include <stdio.h>
@@ -120,6 +121,16 @@ int storage_init(char *directory, size_t capacity) {
     }
     errno = mkdir_errno ? mkdir_errno : (errno ? errno : ENOTDIR);
     return 0;
+}
+
+static int storage_app_path(char *path, size_t capacity, const char *directory) {
+    char legacy[600];
+    if (!directory || !*directory ||
+        snprintf(legacy, sizeof(legacy), "%s/app.state", directory) >= (int)sizeof(legacy)) {
+        errno = EINVAL;
+        return 0;
+    }
+    return config_path(path, capacity, get_documents_dir(), "ntexts.state", legacy);
 }
 
 void storage_book_path(char *out, size_t capacity, const char *directory, const char *book, const char *suffix) {
@@ -332,8 +343,8 @@ int storage_load_app(AppState *state, const char *directory) {
     } candidate;
     LegacyAppState legacy;
     PreviousAppState previous;
-    snprintf(path, sizeof(path), "%s/app.state", directory);
     storage_app_defaults(state);
+    if (!storage_app_path(path, sizeof(path), directory)) return 0;
     fp = fopen(path, "rb");
     if (!fp) {
         app_log("storage", "app miss");
@@ -423,7 +434,7 @@ int storage_save_app(const AppState *state, const char *directory) {
         app_log("storage", "save app fields");
         return 0;
     }
-    snprintf(path, sizeof(path), "%s/app.state", directory);
+    if (!storage_app_path(path, sizeof(path), directory)) return 0;
     return atomic_write(path, &candidate, sizeof(candidate));
 }
 

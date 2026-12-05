@@ -15,6 +15,7 @@ typedef struct {
 bool browser_join_path(char *output, size_t capacity, const char *directory, const char *name);
 bool browser_load_directory(const char *directory, BrowserItem *items, size_t *count,
                             size_t path_capacity);
+size_t browser_find_item(const BrowserItem *items, size_t count, const char *name);
 void browser_parent_directory(char *path, const char *root);
 bool browser_initial_directory(char *output, size_t capacity, const char *initial,
                                const char *root);

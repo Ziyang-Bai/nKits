@@ -8,9 +8,12 @@ licensed dictionary sources and their attribution notices are listed below.
 Standalone module usage
 -----------------------
 
-nedit-pinyin.tns contains both the IME code and its dictionary. Install it in the
-same calculator folder as nedit.tns and/or nedit-legacy.tns. No separate runtime
-dictionary file or network access is needed.
+nedit-pinyin.tns contains both the IME code and its dictionary. Install it at the
+calculator documents root to share one file between nEdit and nConfig. Hosts
+prefer a module beside their own program before checking the documents root.
+The module includes native system input support managed by nConfig, alongside
+the synchronous nEdit input interface. Runtime dictionary data is read from the
+module's own image.
 
 Press Flag in the editor to cycle input methods. In pinyin mode:
 
@@ -23,6 +26,11 @@ Press Flag in the editor to cycle input methods. In pinyin mode:
   candidate, then run normally. A failed insertion or unmatched preedit keeps the
   composition and blocks the command. Edit it or press Esc to cancel; Enter does
   not insert unmatched pinyin as raw ASCII.
+
+Abbreviated Pinyin and the eight fuzzy-syllable groups are configured in
+nConfig's System Pinyin / Pinyin settings form. They default to off and are
+shared with nEdit through ndless/nkits/nconfig.cfg. Exact full-spelling matches
+retain priority; additional matches use the same source frequencies.
 
 The engine accepts at most 31 joined ASCII letters and 62 preedit bytes including
 apostrophes (plus the terminating NUL). Dictionary words contain at most 10 Chinese
@@ -101,15 +109,20 @@ Corpus and ranking
 C include contract
 ------------------
 
-The consumer defines PinyinWord and PinyinKey with uint32_t fields before
-including build/dictionary.inc. The include declares only read-only arrays:
+The consumer defines PinyinWord, PinyinKey and PinyinNode before including
+build/dictionary.inc. The include declares read-only arrays:
 
     static const char pinyin_strings[];
-    static const PinyinWord pinyin_words[];  /* {text, boundaries} */
+    static const uint32_t pinyin_texts[];    /* rank -> text offset */
+    static const PinyinWord pinyin_words[];  /* {rank, boundaries} */
     static const PinyinKey pinyin_keys[];    /* {key, first, count} */
+    static const uint32_t pinyin_syllables[];
+    static const PinyinNode pinyin_nodes[];
+    static const uint32_t pinyin_node_words[];
 
-text and key are byte offsets into pinyin_strings, whose UTF-8 candidate strings
-and lowercase ASCII joined keys are NUL-terminated and interned. Every byte,
+key, syllable spellings and pinyin_texts entries are byte offsets into
+pinyin_strings. UTF-8 candidates and lowercase ASCII spellings are NUL-terminated
+and interned. Candidate ranks follow descending frequency and UTF-8 tie order. Every byte,
 including NULs and ASCII, is emitted as a three-digit C octal escape, avoiding
 source encoding, adjacent hex digit and quoting ambiguities. The C literal adds
 one harmless final NUL after the stored string pool.
@@ -117,9 +130,11 @@ one harmless final NUL after the stored string pool.
 pinyin_keys is sorted bytewise by joined ASCII spelling. first/count select a
 contiguous ranked range in pinyin_words. The boundaries field marks INTERNAL
 syllable breaks: bit i means a break after key offset i+1; there is no terminal
-break bit. For xi'an, the key is xian and boundaries is 1u << 1. Neither record
-contains pointers or runtime-allocated data. Counts, offsets and masks are
-32-bit; no candidates are truncated to fit a screen page.
+break bit. For xi'an, the key is xian and boundaries is 1u << 1. The syllable trie
+follows the source reading's actual boundaries; its terminal entries contain
+candidate ranks. Runtime matching uses transition memoization and a result bitset
+for abbreviated and fuzzy queries. Records use integer offsets rather than
+pointers, and the complete result set remains available through paging.
 
 Pinned primary sources
 ----------------------

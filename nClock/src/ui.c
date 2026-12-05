@@ -95,7 +95,6 @@ void clock_ui_close(void) {
     clock_ui_set_brightness(original_brightness);
     ui_canvas_close(&canvas);
     screen = NULL;
-    refresh_osscr();
     TCT_Local_Control_Interrupts(original_interrupts);
 }
 
@@ -160,8 +159,10 @@ static void labels(const Clock *clock, uint32_t raw) {
     ui_draw_row_text(canvas.gc, text, 92, 168, UI_WIDTH - 102, Regular10, theme->muted);
 }
 
-int clock_ui_menu(Clock *clock, const char *title, const char *const *items, unsigned count, bool big) {
-    unsigned selected = 0, previous = 0, repeat = 0;
+int clock_ui_menu(Clock *clock, const char *title, const char *const *items, unsigned count, bool big, int initial) {
+    if (!count) return -1;
+    unsigned selected = initial >= 0 && (unsigned)initial < count ? (unsigned)initial : 0;
+    unsigned previous = 0, repeat = 0;
     unsigned drawn_selection = count;
     uint32_t drawn_time = 0;
     clock_ui_wake();

@@ -3,13 +3,14 @@
 #include "resident_build.h"
 #include "version.h"
 #include "ui.h"
+#include "browser.h"
+#include "config_path.h"
 
 #include <stdio.h>
 #include <string.h>
 #include <unistd.h>
 
 #define PROTECT_ID 0x6e505254u
-#define CONFIG_PATH "/documents/nprotect.cfg"
 
 static const t_key *const keys[] = {
 #define PROTECT_NATIVE(key, name) &KEY_NSPIRE_##key,
@@ -24,6 +25,7 @@ typedef struct {
 
 static App state;
 static const char title[] = "nProtect";
+static char config_file[FILENAME_MAX];
 
 static bool held(const ProtectCombo *combo) {
     for (unsigned i = 0; i < combo->count; ++i)
@@ -39,7 +41,7 @@ static ResidentExplore policy(void *data) {
 
 static bool load_config(Protect *protect) {
     char data[PROTECT_CONFIG_SIZE];
-    FILE *file = fopen(CONFIG_PATH, "rb");
+    FILE *file = fopen(config_file, "rb");
     size_t size;
     bool ok;
     if (!file) return false;
@@ -52,7 +54,7 @@ static bool load_config(Protect *protect) {
 static bool save_config(const Protect *protect) {
     char data[PROTECT_CONFIG_SIZE];
     size_t size = protect_encode(protect, data);
-    FILE *file = fopen(CONFIG_PATH, "wb");
+    FILE *file = fopen(config_file, "wb");
     bool ok;
     if (!file) return false;
     ok = fwrite(data, 1, size, file) == size;
@@ -174,11 +176,24 @@ static void menu(App *app, bool first_setup) {
 }
 
 int main(void) {
-    bool fresh, loaded = false;
+    bool fresh = false, loaded = false;
     bool startup = nl_isstartup();
     ui_language_init();
     const char *error = NULL;
-    App *app = resident_install(PROTECT_ID, NKITS_BUILD_ID, &state, sizeof(state), NULL, NULL, &fresh, &error);
+    App *app = resident_find(PROTECT_ID, NKITS_BUILD_ID, sizeof(state), &error);
+    if (error) {
+        if (!startup) ui_message(title, ui_error(error));
+        return 1;
+    }
+    char legacy[FILENAME_MAX];
+    const char *documents = get_documents_dir();
+    if (!browser_join_path(legacy, sizeof(legacy), documents, "nprotect.cfg") ||
+        !config_path(config_file, sizeof(config_file), documents, "nprotect.cfg", legacy)) {
+        if (!startup) ui_message(title, ui_text("Cannot move protection settings to ndless/nkits.",
+            "无法将保护设置移至 ndless/nkits。", "Impossible de déplacer les réglages vers ndless/nkits."));
+        return 1;
+    }
+    if (!app) app = resident_install(PROTECT_ID, NKITS_BUILD_ID, &state, sizeof(state), NULL, NULL, &fresh, &error);
     if (!app) {
         if (!startup) ui_message(title, error ? ui_error(error) :
             ui_text("Cannot install nProtect.", "无法安装 nProtect。", "Impossible d'installer nProtect."));
@@ -199,7 +214,6 @@ int main(void) {
     if (!startup) {
         menu(app, fresh && !loaded);
         wait_no_key_pressed();
-        refresh_osscr();
     }
     if (fresh) _exit(0);
     return 0;

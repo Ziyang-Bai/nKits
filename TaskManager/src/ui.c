@@ -330,12 +330,10 @@ int task_ui(void) {
     const char *error;
     if (!native_open(&error)) {
         message(T("Cannot open", "无法打开", "Ouverture impossible"), error, 0);
-        refresh_osscr();
         return 1;
     }
     if (!ui_canvas_open(&canvas)) {
         message(T("Cannot open", "无法打开", "Ouverture impossible"), "Not enough memory", 0);
-        refresh_osscr();
         return 1;
     }
     int selected = 0;
@@ -352,6 +350,5 @@ int task_ui(void) {
             "GPL-3.0-or-later");
     }
     ui_canvas_close(&canvas);
-    refresh_osscr();
     return 0;
 }

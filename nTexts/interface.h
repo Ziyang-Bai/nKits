@@ -22,7 +22,8 @@ void debug_install_handlers(void);
 void debug_fail(const char *where, const char *fmt, ...);
 void debug_fail_errno(const char *where, const char *what);
 int choose_list_rows(Gc gc, AppState *app, const char *title, const char **items,
-                     const uint16_t *first, size_t stride, int count, int zero_pick);
+                     const uint16_t *first, size_t stride, int count, int zero_pick,
+                     int *selection, int *scroll);
 int choose_list(Gc gc, AppState *app, const char *title, const char **items, int count);
 int choose_u16_list(Gc gc, AppState *app, const char *title, const uint16_t *first,
                     size_t stride, int count);

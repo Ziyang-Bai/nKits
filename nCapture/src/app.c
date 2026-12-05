@@ -432,7 +432,7 @@ int app_run(void) {
             }
             ui_canvas_close(&canvas);
         }
-        refresh_osscr();
+        wait_no_key_pressed();
         capture->hotkey.held = 0;
     }
     capture->configuring = 0;

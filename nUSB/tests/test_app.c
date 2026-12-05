@@ -171,6 +171,8 @@ int main(void) {
     app_tick(app);
     CHECK(app->view == APP_HELP && app->state == APP_WAITING);
     key(app, INPUT_BACK);
+    CHECK(app->view == APP_MENU && app->menu_selected == 6);
+    key(app, INPUT_BACK);
     app_tick(app);
     CHECK(app->state == APP_LIST && app->browser.count == BROWSER_ROWS);
     old_closes = closes;
@@ -206,6 +208,8 @@ int main(void) {
     consume_dirty = false;
     key(app, INPUT_BACK);
     key(app, INPUT_BACK);
+    CHECK(app->view == APP_BROWSER);
+    CHECK(!strcmp(app->browser.entries[app->browser.selected].name, "docs"));
 
     select_name(app, "README.TXT");
     menu(app, 2);
@@ -328,6 +332,8 @@ int main(void) {
     app_tick(app);
     CHECK(app->view == APP_HELP);
     key(app, INPUT_BACK);
+    CHECK(app->view == APP_MENU && app->menu_selected == 6);
+    key(app, INPUT_BACK);
     app_tick(app);
     CHECK(app->state == APP_LIST && closes > old_closes);
 
@@ -381,8 +387,12 @@ int main(void) {
     menu(app, 6);
     CHECK(app->view == APP_HELP);
     key(app, INPUT_BACK);
+    CHECK(app->view == APP_MENU && app->menu_selected == 6);
+    key(app, INPUT_BACK);
     menu(app, 7);
     CHECK(app->view == APP_ABOUT);
+    key(app, INPUT_BACK);
+    CHECK(app->view == APP_MENU && app->menu_selected == 7);
     key(app, INPUT_BACK);
     menu(app, 9);
     CHECK(!app->running);

@@ -7,7 +7,7 @@ typedef void (*ClockService)(Clock *clock);
 
 bool clock_ui_open(ClockService service);
 void clock_ui_close(void);
-int clock_ui_menu(Clock *clock, const char *title, const char *const *items, unsigned count, bool big);
+int clock_ui_menu(Clock *clock, const char *title, const char *const *items, unsigned count, bool big, int initial);
 void clock_ui_position(Clock *clock);
 void clock_ui_date(const Clock *clock, uint32_t raw, char text[80]);
 bool clock_power_open(void);

@@ -117,7 +117,12 @@ static bool run_case(int mask, const char *title) {
     current = ui_gc_save(source);
     context_ok = context_ok && !memcmp(&context, &current, sizeof(context));
     port_ok = port_ok && current_port(source) == port;
-    int choice = clock_ui_menu(&clock, title, items, 1, true);
+    bool menu_ok = clock_ui_menu(&clock, title, items, 0, true, 0) == -1;
+    const char *choices[] = {"First", "Second", "Last"};
+    menu_ok = clock_ui_menu(&clock, "Resume last item: press Enter", choices, 3, false, 2) == 2 && menu_ok;
+    menu_ok = clock_ui_menu(&clock, "Invalid selection: press Enter", choices, 3, false, 3) == 0 && menu_ok;
+    menu_ok = clock_ui_menu(&clock, "Negative selection: press Enter", choices, 3, false, -1) == 0 && menu_ok;
+    int choice = clock_ui_menu(&clock, title, items, 1, true, 0);
     char text[32];
     clock_ui_close();
     port_ok = port_ok && current_port(source) == port;
@@ -126,7 +131,7 @@ static bool run_case(int mask, const char *title) {
                      !strcmp(text, "12:34:56") && irq_mask() == before;
     unsigned after = irq_mask();
     TCT_Local_Control_Interrupts(original);
-    bool passed = context_ok && port_ok && confirm_ok && form_ok && native_ok && choice == -1 && before == after;
+    bool passed = context_ok && port_ok && confirm_ok && form_ok && menu_ok && native_ok && choice == -1 && before == after;
     snprintf(result, sizeof(result), "Ndless r%lu\nParent GC %s; native port %s\nShared confirm %s\nShared form %s\nNative input %s\nExit %d; IRQ/FIQ: before %02x, after %02x",
              (unsigned long)nl_ndless_rev(), context_ok ? "PASS" : "FAIL",
              port_ok ? "PASS" : "FAIL", confirm_ok ? "PASS" : "FAIL",

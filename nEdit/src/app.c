@@ -349,7 +349,7 @@ void app_run(App *app) {
             int result = ime_run(settings_directory(), &host);
             app->pinyin_active = false;
             if (result < 0) {
-                ui_message(L("Pinyin", "拼音"), L("Could not load nedit-pinyin.tns. Install a matching module beside nEdit.", "无法加载 nedit-pinyin.tns。请将匹配的模块放在 nEdit 同目录。"));
+                ui_message(L("Pinyin", "拼音"), L("Could not load nedit-pinyin.tns. Install a matching module beside nEdit or at the documents root.", "无法加载 nedit-pinyin.tns。请将匹配的模块放在 nEdit 同目录或文档根目录。"));
                 set_status(app, L("Input: English", "输入法：英文"));
             } else if (result == 1) set_status(app, L("Input: English", "输入法：英文"));
             continue;

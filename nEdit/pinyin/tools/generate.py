@@ -111,18 +111,52 @@ def emit(stream, words, frequencies):
             strings.append(0)
         return offsets[text]
 
+    texts = sorted({text for entries in words.values() for text, _ in entries},
+                   key=lambda text: (-frequencies.get(text, 0), text.encode("utf-8")))
+    ranks = {text: rank for rank, text in enumerate(texts)}
+    text_offsets = [intern(text) for text in texts]
     keys = []
     candidates = []
+    trie = ({}, set())
+    syllables = set()
     for key in sorted(words):
         key_offset = intern(key)
         first = len(candidates)
-        ranked = sorted(words[key], key=lambda word: (
-            -frequencies.get(word[0], 0), word[0].encode("utf-8"), word[1]))
+        ranked = sorted(words[key], key=lambda word: (ranks[word[0]], word[1]))
         for text, boundaries in ranked:
-            candidates.append((intern(text), boundaries))
+            candidates.append((ranks[text], boundaries))
+            node = trie
+            start = 0
+            for end in range(1, len(key) + 1):
+                if end != len(key) and not boundaries & (1 << (end - 1)):
+                    continue
+                syllable = key[start:end]
+                syllables.add(syllable)
+                if syllable not in node[0]:
+                    node[0][syllable] = ({}, set())
+                node = node[0][syllable]
+                start = end
+            node[1].add(ranks[text])
         keys.append((key_offset, first, len(ranked)))
 
-    if max(len(strings), len(candidates), len(keys)) > 0xffffffff:
+    syllables = sorted(syllables)
+    if len(syllables) > 0xffff:
+        raise ValueError("dictionary exceeds 16-bit syllable IDs")
+    syllable_ids = {syllable: i for i, syllable in enumerate(syllables)}
+    syllable_offsets = [intern(syllable) for syllable in syllables]
+    pending = [(0, trie)]
+    nodes = []
+    terminals = []
+    for syllable, (children, entries) in pending:
+        first_child = len(pending)
+        for label, child in sorted(children.items()):
+            pending.append((syllable_ids[label], child))
+        nodes.append((first_child, len(terminals), syllable, len(children)))
+        terminals.extend(sorted(entries))
+    # The sentinel supplies the final node's terminal range.
+    nodes.append((0, len(terminals), 0, 0))
+
+    if max(len(strings), len(candidates), len(keys), len(nodes), len(terminals)) > 0xffffffff:
         raise ValueError("dictionary exceeds 32-bit offsets")
     stream.write("/* Pinyin sources, filtering and licenses: ../NOTICES. */\n")
     stream.write("static const char pinyin_strings[] =\n")
@@ -130,13 +164,24 @@ def emit(stream, words, frequencies):
         escaped = "".join("\\%03o" % byte for byte in strings[pos:pos + 24])
         stream.write('    "' + escaped + '"\n')
     stream.write(";\n\nstatic const PinyinWord pinyin_words[] = {\n")
-    for text, boundaries in candidates:
-        stream.write("    {%du, 0x%xu},\n" % (text, boundaries))
+    for rank, boundaries in candidates:
+        stream.write("    {%du, 0x%xu},\n" % (rank, boundaries))
     stream.write("};\n\nstatic const PinyinKey pinyin_keys[] = {\n")
     for key, first, count in keys:
         stream.write("    {%du, %du, %du},\n" % (key, first, count))
+    stream.write("};\n\nstatic const PinyinNode pinyin_nodes[] = {\n")
+    for child, word, syllable, count in nodes:
+        stream.write("    {%du, %du, %du, %du},\n" % (child, word, syllable, count))
     stream.write("};\n")
-    return len(keys), len(candidates), len(strings)
+    for name, values in (("texts", text_offsets), ("syllables", syllable_offsets),
+                         ("node_words", terminals)):
+        stream.write("\nstatic const uint32_t pinyin_%s[] = {\n" % name)
+        for pos in range(0, len(values), 12):
+            stream.write("    " + ", ".join("%du" % value for value in values[pos:pos + 12]) + ",\n")
+        stream.write("};\n")
+    table_size = (len(strings) + 1 + len(keys) * 12 + len(candidates) * 8 +
+                  len(nodes) * 12 + (len(texts) + len(syllables) + len(terminals)) * 4)
+    return len(keys), len(candidates), len(strings), table_size
 
 
 def main():
@@ -150,12 +195,11 @@ def main():
         with tempfile.NamedTemporaryFile(mode="w", encoding="ascii", newline="\n",
                                          dir=args.output.parent, delete=False) as stream:
             tmp = Path(stream.name)
-            keys, candidates, size = emit(stream, words, frequencies)
+            keys, candidates, size, table_size = emit(stream, words, frequencies)
         tmp.replace(args.output)
     finally:
         if tmp is not None:
             tmp.unlink(missing_ok=True)
-    table_size = size + 1 + keys * 12 + candidates * 8
     print("%d keys, %d candidates, %d string bytes, %d table bytes" %
           (keys, candidates, size, table_size))
 

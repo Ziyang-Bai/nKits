@@ -78,10 +78,22 @@ build/test_app: tests/test_app.c tests/libndls.h src/app.c src/editor.c src/file
 	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -D_FILE_OFFSET_BITS=64 -Wall -Wextra -Werror -Itests -Isrc -I.. \
 		tests/test_app.c src/app.c src/editor.c src/file_buffer.c ../common/error.c -o $@
 
-host-test: build/test_core build/test_input build/test_app
+build/test_browser: ../nEdit/tests/test_browser.c tests/ui/ngc.h ../nEdit/tests/ui/libndls.h ../nEdit/tests/libndls.h src/ui.c $(wildcard src/*.h) ../common/browser.c ../common/browser.h ../common/ui.h ../common/draw.h ../common/tests/ngc.h
+	mkdir -p build
+	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -DTEST_NHEX -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+		-Itests/ui -I../nEdit/tests/ui -I../common/tests -Isrc -I.. ../nEdit/tests/test_browser.c src/ui.c ../common/browser.c -Wl,--gc-sections -o $@
+
+build/test_browser_legacy: ../nEdit/tests/test_browser.c tests/ui/ngc.h ../nEdit/tests/ui/libndls.h ../nEdit/tests/ui/nspireio/nspireio.h ../nEdit/tests/libndls.h src/ui_legacy.c $(wildcard src/*.h) ../common/browser.c ../common/browser.h ../common/ui.h ../common/draw.h ../common/tests/ngc.h
+	mkdir -p build
+	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -DTEST_NHEX -DTEST_LEGACY -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+		-Itests/ui -I../nEdit/tests/ui -I../common/tests -Isrc -I.. ../nEdit/tests/test_browser.c src/ui_legacy.c ../common/browser.c -Wl,--gc-sections -o $@
+
+host-test: build/test_core build/test_input build/test_app build/test_browser build/test_browser_legacy
 	./build/test_core
 	./build/test_input
 	./build/test_app
+	./build/test_browser
+	./build/test_browser_legacy
 
 clean:
 	rm -f $(OBJECTS) $(OBJECTS:.o=.d) $(TARGET).elf $(TARGET).tns $(TARGET).tns.zehn

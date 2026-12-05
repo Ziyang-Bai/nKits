@@ -13,7 +13,8 @@ PYTHON ?= python3
 TARGET := nprotect
 SOURCES := src/main.c src/protect.c
 OBJECTS := $(addprefix build/,$(SOURCES:.c=.o)) build/common/resident.o build/common/resident_gate.o \
-	build/common/explorer.o build/common/explorer_gate.o build/common/ui.o build/common/draw.o
+	build/common/explorer.o build/common/explorer_gate.o build/common/ui.o build/common/draw.o \
+	build/common/config_path.o build/common/browser.o
 CPPFLAGS := -DNKITS_VERSION='"$(VERSION)"' -DNKITS_COMMIT='"$(COMMIT)"' \
 	-DNKITS_STAGE='"$(STAGE)"'
 CFLAGS := -std=gnu99 -Wall -Wextra -marm -ffunction-sections -fdata-sections \
@@ -37,7 +38,8 @@ build/resident_build.h: ../common/build_id.py FORCE
 		Makefile $(wildcard src/*.c src/*.h) ../common/resident.c ../common/resident.h \
 		../common/resident_gate.S ../common/explorer.c ../common/explorer.h \
 		../common/explorer_gate.S ../common/ui.c ../common/ui.h ../common/language.h \
-		../common/draw.c ../common/draw.h ../version.h
+		../common/draw.c ../common/draw.h ../common/config_path.c ../common/config_path.h \
+		../common/browser.c ../common/browser.h ../version.h
 
 $(OBJECTS): build/resident_build.h
 
@@ -61,9 +63,10 @@ $(TARGET).tns: $(TARGET).elf
 	$(MAKE_PRG) $@.zehn $@
 	rm -f $@.zehn
 
-build/test_protect: tests/test_protect.c src/protect.c src/protect.h
+build/test_protect: tests/test_protect.c src/protect.c src/protect.h ../common/config_path.c ../common/config_path.h ../common/browser.c ../common/browser.h
 	mkdir -p build
-	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -Isrc tests/test_protect.c src/protect.c -o $@
+	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Isrc -I../common \
+		tests/test_protect.c src/protect.c ../common/config_path.c ../common/browser.c -o $@
 
 host-test: build/test_protect
 	./build/test_protect

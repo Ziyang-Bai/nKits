@@ -4,6 +4,8 @@
 #include "resident_build.h"
 #include "version.h"
 #include "common/ui.h"
+#include "common/browser.h"
+#include "common/config_path.h"
 
 #include <errno.h>
 #include <fcntl.h>
@@ -12,7 +14,6 @@
 #include <string.h>
 #include <unistd.h>
 
-#define CONFIG_PATH "/documents/themeeditor.cfg"
 #define ORIGINAL_PATH "/documents/themeeditor.original"
 #define FILE_LIMIT 65536
 #define L(en, zh, fr) ui_text(en, zh, fr)
@@ -21,12 +22,12 @@ static struct {
     Theme theme;
     ThemePlatform platform;
     uint32_t original[THEME_MAX_ITEMS][2];
-    char path[256], program[128];
+    char path[256], program[128], config[FILENAME_MAX];
     unsigned index, mode, column;
     uint32_t seed;
     void (*menu_action)(void *, unsigned, unsigned);
     uint16_t *screen;
-    bool patch, foreground, request, ready, dirty, removed;
+    bool patch, foreground, request, ready, dirty, removed, redraw;
 } storage, *app;
 static bool native, quiet, native_shifted;
 static unsigned native_held, native_pressed, native_hex_held;
@@ -86,17 +87,17 @@ static void message(const char *text) {
     clear_native_input();
 }
 
-static int menu(const char *subtitle, const char *const *items, unsigned count) {
+static int menu(const char *subtitle, const char *const *items, unsigned count, int initial) {
     if (!native) {
         UiCanvas canvas;
         if (!ui_canvas_open(&canvas)) { message(L("Cannot open the menu display.", "无法打开菜单显示界面。", "Impossible d'afficher le menu.")); return -1; }
-        int choice = ui_menu(&canvas, subtitle, items, count, 0);
+        int choice = ui_menu(&canvas, subtitle, items, count, initial);
         ui_canvas_close(&canvas);
         return choice;
     }
     char text[256];
     size_t used = 0;
-    int choice = 1;
+    int choice = initial + 1;
     for (unsigned i = 0; i < count; ++i) {
         int len = snprintf(text + used, sizeof(text) - used, "%u %s%s", i + 1, items[i], i + 1 == count ? "" : "  ");
         if (len < 0 || (size_t)len >= sizeof(text) - used) return -1;
@@ -207,6 +208,7 @@ static bool save_file(const char *path, const char *data, unsigned size) {
 }
 
 static void repaint(void) {
+    app->redraw = false;
     if (!native) { refresh_osscr(); return; }
     void (*home)(void) = resident_native(e_refresh_homescr);
     void (*browser)(int) = resident_native(e_refresh_docbrowser);
@@ -216,6 +218,7 @@ static void repaint(void) {
 static void apply(void) {
     theme_platform_apply(&app->platform, &app->theme);
     app->dirty = true;
+    app->redraw = true;
     if (native) repaint();
 }
 
@@ -223,7 +226,7 @@ static bool save_config(void) {
     char data[512];
     int len = snprintf(data, sizeof(data), "nKits ThemeEditor 1\n%s\n%u %u %u %u\n%s\n",
                        app->path[0] ? app->path : "-", app->index, app->mode, app->patch, app->column, app->program[0] ? app->program : "-");
-    return len > 0 && len < (int)sizeof(data) && save_file(CONFIG_PATH, data, (unsigned)len);
+    return len > 0 && len < (int)sizeof(data) && save_file(app->config, data, (unsigned)len);
 }
 
 static bool save_theme(void) {
@@ -247,6 +250,7 @@ static bool load_theme(const char *path) {
     }
     if (path != app->path) strcpy(app->path, path);
     theme_platform_apply(&app->platform, &app->theme);
+    app->redraw = true;
     app->dirty = false;
     save_config();
     if (native) repaint();
@@ -343,7 +347,7 @@ static void uninstall(void) {
     app->path[0] = 0;
     app->patch = false;
     app->request = false;
-    if ((file_remove(CONFIG_PATH) && file_errno() != ENOENT) ||
+    if ((file_remove(app->config) && file_errno() != ENOENT) ||
         (file_remove(ORIGINAL_PATH) && file_errno() != ENOENT)) {
         message(L("Could not remove settings. Original colors and OS menu were restored.", "无法移除设置。已恢复原始配色和系统菜单。", "Impossible de supprimer les réglages. Couleurs et menu d'origine rétablis."));
         return;
@@ -359,26 +363,30 @@ static void uninstall(void) {
 static void options(void) {
     const char *const items[] = {L("UI", "界面", "Interface"), L("Entry", "菜单入口", "Entrée"),
         L("Reset", "重置", "Réinitialiser"), L("Uninstall", "卸载", "Désinstaller"), L("About", "关于", "À propos")};
-    int action = menu(L("Options", "选项", "Options"), items, 5);
-    if (action == 0) {
-        const char *const modes[] = {L("Both", "列表与实时", "Les deux"), L("Live", "实时", "Direct"), L("List", "列表", "Liste")};
-        int mode = menu(L("Interface", "界面", "Interface"), modes, 3);
-        if (mode >= 0) app->mode = (unsigned)mode;
-    } else if (action == 1) {
-        const char *error;
-        bool enable = question(L("Enable ThemeEditor in Home > Settings? Disable removes only this entry.", "在主页 > 设置中启用 ThemeEditor？选择“否”仅移除此入口。", "Activer ThemeEditor dans Accueil > Réglages ? Non retire uniquement cette entrée."));
-        if (theme_platform_menu(&app->platform, enable, app->menu_action, &error)) app->patch = enable;
-        else message(error);
-    } else if (action == 2) reset_colors();
-    else if (action == 3) uninstall();
-    else if (action == 4) about();
-    if (!app->removed) save_config();
+    int action = 0;
+    while (!app->removed) {
+        action = menu(L("Options", "选项", "Options"), items, 5, action);
+        if (action < 0) break;
+        if (action == 0) {
+            const char *const modes[] = {L("Both", "列表与实时", "Les deux"), L("Live", "实时", "Direct"), L("List", "列表", "Liste")};
+            int mode = menu(L("Interface", "界面", "Interface"), modes, 3, (int)app->mode);
+            if (mode >= 0) app->mode = (unsigned)mode;
+        } else if (action == 1) {
+            const char *error;
+            bool enable = question(L("Enable ThemeEditor in Home > Settings? Disable removes only this entry.", "在主页 > 设置中启用 ThemeEditor？选择“否”仅移除此入口。", "Activer ThemeEditor dans Accueil > Réglages ? Non retire uniquement cette entrée."));
+            if (theme_platform_menu(&app->platform, enable, app->menu_action, &error)) app->patch = enable;
+            else message(error);
+        } else if (action == 2) reset_colors();
+        else if (action == 3) uninstall();
+        else if (action == 4) about();
+        if (!app->removed) save_config();
+    }
 }
 
 static void transform(bool random) {
     unsigned first = app->index, count = 1;
     const char *const scopes[] = {L("Selected item", "当前项目", "Élément sélectionné"), L("All items", "全部项目", "Tous les éléments")};
-    int scope = menu(L("Apply to", "应用范围", "Appliquer à"), scopes, 2);
+    int scope = menu(L("Apply to", "应用范围", "Appliquer à"), scopes, 2, 0);
     if (scope < 0) return;
     if (scope == 1) { first = 0; count = app->theme.count; }
     if (random) theme_random(&app->theme, first, count, app->column, &app->seed);
@@ -392,51 +400,64 @@ static void native_editor(void) {
         L("Random", "随机", "Aléatoire"), L("Column", "配色列", "Colonne")};
     const char *const files[] = {L("Open", "打开", "Ouvrir"), L("Save", "保存", "Enregistrer"),
         L("Save as", "另存为", "Enregistrer sous"), L("New", "新建", "Nouveau")};
+    int selected = 0;
     while (!app->removed) {
         char label[128];
         snprintf(label, sizeof(label), "%u/%u %.30s", app->index + 1, app->theme.count, app->theme.names[app->index]);
-        int action = menu(label, home, 3);
+        int action = menu(label, home, 3, selected);
         if (action < 0) break;
+        selected = action;
         if (action == 0) {
-            action = menu(label, colors, 5);
-            if (action == 0) {
-                const char *const channels[] = {L("Red (0-255)", "红 (0-255)", "Rouge (0-255)"),
-                    L("Green (0-255)", "绿 (0-255)", "Vert (0-255)"), L("Blue (0-255)", "蓝 (0-255)", "Bleu (0-255)")};
-                for (unsigned c = 0; c < 3; ++c) {
-                    unsigned shift = (2 - c) * 8;
-                    uint32_t *color = &app->theme.colors[app->index][app->column];
-                    int value = (*color >> shift) & 255;
-                    if (!numeric(label, channels[c], &value, 0, 255)) break;
-                    *color = (*color & ~(255u << shift)) | (uint32_t)value << shift;
-                    apply();
+            int color = 0;
+            while (!app->removed) {
+                snprintf(label, sizeof(label), "%u/%u %.30s", app->index + 1, app->theme.count, app->theme.names[app->index]);
+                action = menu(label, colors, 5, color);
+                if (action < 0) break;
+                color = action;
+                if (action == 0) {
+                    const char *const channels[] = {L("Red (0-255)", "红 (0-255)", "Rouge (0-255)"),
+                        L("Green (0-255)", "绿 (0-255)", "Vert (0-255)"), L("Blue (0-255)", "蓝 (0-255)", "Bleu (0-255)")};
+                    for (unsigned c = 0; c < 3; ++c) {
+                        unsigned shift = (2 - c) * 8;
+                        uint32_t *color = &app->theme.colors[app->index][app->column];
+                        int value = (*color >> shift) & 255;
+                        if (!numeric(label, channels[c], &value, 0, 255)) break;
+                        *color = (*color & ~(255u << shift)) | (uint32_t)value << shift;
+                        apply();
+                    }
+                } else if (action == 1) {
+                    int index = (int)app->index + 1;
+                    if (numeric(L("Select item", "选择项目", "Choisir un élément"), L("Item number", "项目编号", "Numéro"), &index, 1, (int)app->theme.count)) app->index = (unsigned)index - 1;
+                } else if (action == 2 || action == 3) transform(action == 3);
+                else if (action == 4) {
+                    if (app->platform.stride == 1) message(L("CX II has a single color palette.", "CX II 只有一列配色。", "CX II n'a qu'une palette."));
+                    else app->column ^= 1;
                 }
-            } else if (action == 1) {
-                int index = (int)app->index + 1;
-                if (numeric(L("Select item", "选择项目", "Choisir un élément"), L("Item number", "项目编号", "Numéro"), &index, 1, (int)app->theme.count)) app->index = (unsigned)index - 1;
-            } else if (action == 2 || action == 3) transform(action == 3);
-            else if (action == 4) {
-                if (app->platform.stride == 1) message(L("CX II has a single color palette.", "CX II 只有一列配色。", "CX II n'a qu'une palette."));
-                else app->column ^= 1;
             }
         } else if (action == 1) {
-            action = menu(L("Files", "文件", "Fichiers"), files, 4);
-            if (action == 0) {
-                char path[256];
-                if (app->dirty && !app->path[0]) save_as();
-                if (app->dirty && !save_theme()) { message(L("Save failed. Open was cancelled.", "保存失败，已取消打开。", "Échec de l'enregistrement. Ouverture annulée.")); continue; }
-                message(L("Select a .theme.tns file in the chooser. Its button is labelled Save; opening does not overwrite it.", "在选择器中选择 .theme.tns 文件。按钮标为“保存”，但打开不会覆盖文件。", "Choisissez un fichier .theme.tns. Le bouton indique Enregistrer, mais l'ouverture ne l'écrase pas."));
-                if (choose_path(path)) load_theme(path);
-            } else if (action == 1) {
-                if (!app->path[0]) save_as();
-                else if (!save_theme()) message(L("Save failed. Keep this session open or use Save as.", "保存失败。请保持此会话打开，或使用“另存为”。", "Échec de l'enregistrement. Gardez la session ouverte ou utilisez Enregistrer sous."));
-            } else if (action == 2) save_as();
-            else if (action == 3) {
-                if (app->dirty && !app->path[0]) save_as();
-                if (app->dirty && !save_theme()) { message(L("Save failed. New was cancelled.", "保存失败，已取消新建。", "Échec de l'enregistrement. Création annulée.")); continue; }
-                memcpy(app->theme.colors, app->original, sizeof(app->original));
-                app->path[0] = 0;
-                apply();
-                save_as();
+            int file = 0;
+            while (!app->removed) {
+                action = menu(L("Files", "文件", "Fichiers"), files, 4, file);
+                if (action < 0) break;
+                file = action;
+                if (action == 0) {
+                    char path[256];
+                    if (app->dirty && !app->path[0]) save_as();
+                    if (app->dirty && !save_theme()) { message(L("Save failed. Open was cancelled.", "保存失败，已取消打开。", "Échec de l'enregistrement. Ouverture annulée.")); continue; }
+                    message(L("Select a .theme.tns file in the chooser. Its button is labelled Save; opening does not overwrite it.", "在选择器中选择 .theme.tns 文件。按钮标为“保存”，但打开不会覆盖文件。", "Choisissez un fichier .theme.tns. Le bouton indique Enregistrer, mais l'ouverture ne l'écrase pas."));
+                    if (choose_path(path)) load_theme(path);
+                } else if (action == 1) {
+                    if (!app->path[0]) save_as();
+                    else if (!save_theme()) message(L("Save failed. Keep this session open or use Save as.", "保存失败。请保持此会话打开，或使用“另存为”。", "Échec de l'enregistrement. Gardez la session ouverte ou utilisez Enregistrer sous."));
+                } else if (action == 2) save_as();
+                else if (action == 3) {
+                    if (app->dirty && !app->path[0]) save_as();
+                    if (app->dirty && !save_theme()) { message(L("Save failed. New was cancelled.", "保存失败，已取消新建。", "Échec de l'enregistrement. Création annulée.")); continue; }
+                    memcpy(app->theme.colors, app->original, sizeof(app->original));
+                    app->path[0] = 0;
+                    apply();
+                    save_as();
+                }
             }
         } else options();
     }
@@ -472,7 +493,6 @@ static void event(void *data, struct s_ns_event *ev) {
         }
     } while (again);
     if (screen_saved) resident_present_screen(app->screen);
-    repaint();
     native = false;
     app->foreground = false;
     ev->type = 0;
@@ -690,7 +710,7 @@ static bool originals(void) {
 }
 
 static void load_config(void) {
-    int n = read_file(CONFIG_PATH, file_data, 511);
+    int n = read_file(app->config, file_data, 511);
     if (n < 0) return;
     file_data[n] = 0;
     unsigned index, mode, patch, column;
@@ -714,16 +734,29 @@ static int finish(bool fresh, int status) {
 }
 
 int app_run(int argc, char **argv) {
-    bool fresh;
+    bool fresh = false;
     const char *error;
     ui_language_init();
     native = false;
     theme_ui_init();
     quiet = nl_isstartup();
-    app = resident_install(0x6e54484du, NKITS_BUILD_ID, &storage, sizeof(storage), tick, event, &fresh, &error);
+    app = resident_find(0x6e54484du, NKITS_BUILD_ID, sizeof(storage), &error);
+    if (error) { message(error); quiet = false; return 1; }
+    char config[FILENAME_MAX], legacy[FILENAME_MAX];
+    const char *documents = get_documents_dir();
+    if (!browser_join_path(legacy, sizeof(legacy), documents, "themeeditor.cfg") ||
+        !config_path(config, sizeof(config), documents, "themeeditor.cfg", legacy)) {
+        message(L("Cannot move editor settings to ndless/nkits.",
+            "无法将编辑器设置移至 ndless/nkits。", "Impossible de déplacer les réglages vers ndless/nkits."));
+        quiet = false;
+        return 1;
+    }
+    if (!app) app = resident_install(0x6e54484du, NKITS_BUILD_ID, &storage, sizeof(storage), tick, event, &fresh, &error);
     if (!app) { if (!quiet) ui_message(title, ui_error(error)); quiet = false; return 1; }
     if (fresh) app->menu_action = menu_callback;
     app->foreground = true;
+    strcpy(app->config, config);
+    app->redraw = false;
     bool initialized = !app->ready || app->removed;
     if (initialized) {
         app->ready = false;
@@ -786,6 +819,6 @@ int app_run(int argc, char **argv) {
     app->foreground = false;
     wait_no_key_pressed();
     if (screen_saved) lcd_blit(app->screen, SCR_320x240_565);
-    refresh_osscr();
+    if (app->redraw) repaint();
     return finish(fresh, 0);
 }

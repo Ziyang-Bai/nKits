@@ -5,6 +5,7 @@
 #include "interface.h"
 #include "text_engine.h"
 #include "../common/ui.h"
+#include "../common/browser.h"
 #include <dirent.h>
 #include <errno.h>
 #include <libndls.h>
@@ -149,6 +150,7 @@ int browse_files(Gc gc, AppState *app, const char *data_dir, char *out, size_t o
     const char *documents = get_documents_dir();
     const UiTheme *t = &ui_themes[app->theme];
     char cwd[512];
+    char child[128] = "";
     uint16_t filter[QUERY_LEN] = {0};
     FileItem *items = NULL;
     int count = 0, file_count = 0, sel = 0, top = 0, visible = 8;
@@ -166,6 +168,12 @@ int browse_files(Gc gc, AppState *app, const char *data_dir, char *out, size_t o
             if (!load_dir(cwd, filter, &items, &count)) return 0;
             file_count = 0;
             for (int i = 0; i < count; ++i) if (!items[i].is_dir) ++file_count;
+            if (child[0]) {
+                for (int i = 0; i < count; ++i)
+                    if (!strcmp(items[i].name, child)) { sel = i; break; }
+                child[0] = 0;
+                top = sel >= visible ? sel - visible + 1 : 0;
+            }
             if (sel >= count) sel = count ? count - 1 : 0;
             if (top > sel) top = sel;
             reload = 0;
@@ -233,9 +241,9 @@ int browse_files(Gc gc, AppState *app, const char *data_dir, char *out, size_t o
                 return 1;
             }
         } else if (key == 6) {
-            char *slash = strrchr(cwd, '/');
-            if (slash && strcmp(cwd, documents)) {
-                *slash = 0;
+            if (strcmp(cwd, documents)) {
+                snprintf(child, sizeof(child), "%s", base_name(cwd));
+                browser_parent_directory(cwd, documents);
                 sel = top = 0;
                 reload = 1;
             } else {

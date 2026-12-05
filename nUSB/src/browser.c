@@ -111,10 +111,32 @@ FsResult browser_enter(Browser *browser) {
 }
 
 FsResult browser_parent(Browser *browser) {
-    char *slash;
+    StorageLocation location;
+    StorageDir *dir;
+    FsEntry entry;
+    FsResult result;
+    bool end = false, found = false;
+    uint32_t index = 0;
+    char name[sizeof(browser->entries[0].name)], *slash;
     if (browser_is_root(browser)) return FS_OK;
     slash = strrchr(browser->path, '/');
+    strcpy(name, slash + 1);
     if (slash == browser->path + 2) slash[1] = '\0';
     else *slash = '\0';
-    return browser_load(browser, 0);
+    browser_clear(browser);
+    browser_location(browser, &location);
+    result = storage_opendir(&location, &dir);
+    if (result != FS_OK) return result;
+    while (result == FS_OK && !end) {
+        result = storage_next(dir, &entry, &end);
+        if (result != FS_OK || end) break;
+        if (browser->directories_only && !entry.is_directory) continue;
+        if (!strcmp(entry.name, name)) { found = true; break; }
+        ++index;
+    }
+    storage_closedir(dir);
+    if (result != FS_OK) return result;
+    result = browser_load(browser, found ? index / BROWSER_ROWS : 0);
+    if (result == FS_OK && found) browser->selected = index % BROWSER_ROWS;
+    return result;
 }
