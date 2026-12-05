@@ -17,7 +17,8 @@ C_SOURCES := src/main.c src/app.c src/browser.c src/input.c src/ui.c \
 	src/storage.c src/fileops.c src/name_editor.c src/text.c src/language.c \
 	third_party/fatfs/ff.c third_party/fatfs/ffunicode.c
 ASM_SOURCES := src/resident_gate.S
-OBJECTS := $(addprefix build/,$(C_SOURCES:.c=.o) $(ASM_SOURCES:.S=.o)) build/common/draw.o build/common/ui.o
+OBJECTS := $(addprefix build/,$(C_SOURCES:.c=.o) $(ASM_SOURCES:.S=.o)) \
+	build/common/draw.o build/common/ui.o build/common/browser.o build/common/config_path.o
 CPPFLAGS := -DNKITS_VERSION='"$(VERSION)"' -DNKITS_COMMIT='"$(COMMIT)"' \
 	-DNKITS_STAGE='"$(STAGE)"'
 CFLAGS := -std=gnu99 -Wall -Wextra -marm -ffunction-sections -fdata-sections \
@@ -52,6 +53,8 @@ build/resident_build.h: tests/build_id.py Makefile FORCE
 		--cppflags '$(subst ','"'"',$(CPPFLAGS))' --cflags '$(CFLAGS)' \
 		--asflags '$(ASFLAGS)' --ldflags='$(LDFLAGS)' --zehnflags '$(ZEHNFLAGS)' \
 		--extra-source ../common/ui.c --extra-source ../common/ui.h --extra-source ../common/language.h \
+		--extra-source ../common/config_path.c --extra-source ../common/config_path.h \
+		--extra-source ../common/browser.c --extra-source ../common/browser.h \
 		--version '$(VERSION)' --commit '$(COMMIT)' --stage '$(STAGE)'
 
 $(OBJECTS): build/resident_build.h

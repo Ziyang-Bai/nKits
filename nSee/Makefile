@@ -16,7 +16,7 @@ JPEG := $(filter-out third_party/libjpeg/jmemansi.c third_party/libjpeg/jmemname
 PNG := $(wildcard third_party/libpng/*.c)
 DECODERS := src/image.c src/readpng.c src/readjpeg.c $(JPEG) $(PNG)
 OBJECTS := $(addprefix build/,$(SOURCES:.c=.o) $(JPEG:.c=.o) $(PNG:.c=.o)) \
-	build/common/draw.o build/common/ui.o
+	build/common/draw.o build/common/ui.o build/common/config_path.o build/common/browser.o
 DEPS := $(OBJECTS:.o=.d)
 CPPFLAGS := -DNKITS_VERSION='"$(VERSION)"' -DNKITS_COMMIT='"$(COMMIT)"' \
 	-DNKITS_STAGE='"$(STAGE)"'
@@ -56,9 +56,18 @@ build/test_image: tests/test_image.c $(DECODERS) $(wildcard src/*.h third_party/
 	mkdir -p build
 	$(HOST_CC) $(HOST_CFLAGS) $(INCLUDES) tests/test_image.c $(DECODERS) -lz -lm -o $@
 
-host-test: build/test_image
+build/test_browser: tests/test_browser.c src/main.c src/image.h tests/fakes/libndls.h \
+		../common/config_path.c ../common/config_path.h ../common/browser.c ../common/browser.h \
+		../common/ui.h ../common/draw.h ../common/language.h ../common/tests/ngc.h ../version.h
+	mkdir -p build
+	$(HOST_CC) $(CPPFLAGS) $(HOST_CFLAGS) -ffunction-sections -fdata-sections \
+		-Itests/fakes -I../common/tests -I.. tests/test_browser.c \
+		../common/config_path.c ../common/browser.c -Wl,--gc-sections -o $@
+
+host-test: build/test_image build/test_browser
 	$(PYTHON) tests/fixtures.py build/fixtures
 	./build/test_image build/fixtures
+	./build/test_browser
 
 clean:
 	rm -rf build

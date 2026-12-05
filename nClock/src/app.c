@@ -24,6 +24,8 @@
 #include "version.h"
 #include "diagnose.h"
 #include "../../common/ui.h"
+#include "common/browser.h"
+#include "common/config_path.h"
 
 #include <ctype.h>
 #include <errno.h>
@@ -34,13 +36,15 @@
 #include <sys/stat.h>
 #include <unistd.h>
 
-#define CONFIG_PATH "/documents/nclock.cfg"
+#define CONFIG_NAME "nclock.cfg"
 #define L ui_text
 #define STARTUP_PATH "/documents/ndless/startup/nclock.tns"
 #ifdef NCLOCK_DIAGNOSTIC
-#define SAVE_CONFIG_PATH "/documents/nclock-diag.cfg.tns"
+#define SAVE_CONFIG_NAME "nclock-diag.cfg.tns"
+static char save_config_path[FILENAME_MAX];
 #else
-#define SAVE_CONFIG_PATH CONFIG_PATH
+#define SAVE_CONFIG_NAME CONFIG_NAME
+#define save_config_path config_file
 #endif
 
 static Clock state;
@@ -51,6 +55,7 @@ static void (*native_msgbox)(int, const char *, const char *, const char **);
 static int (*native_interrupts)(int);
 static void (*native_convert)(void *, const char *, int);
 static char self_path[260];
+static char config_file[FILENAME_MAX];
 
 #ifdef NCLOCK_DIAGNOSTIC
 static Clock *diag_clock;
@@ -91,7 +96,7 @@ static bool tick(void *data) {
 
 static bool load_config(Clock *clock, uint32_t raw) {
     unsigned char data[CLOCK_CONFIG_SIZE + 1];
-    FILE *file = fopen(CONFIG_PATH, "rb");
+    FILE *file = fopen(config_file, "rb");
     size_t size;
     bool ok;
     if (!file) return false;
@@ -115,8 +120,8 @@ static bool save_config(const Clock *clock, bool native) {
     unsigned mask = resident_lock();
     clock_encode(clock, resident_seconds(), data);
     resident_unlock(mask);
-    fd = native ? resident_open(SAVE_CONFIG_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0600) :
-                  open(SAVE_CONFIG_PATH, O_WRONLY | O_CREAT | O_TRUNC, 0600);
+    fd = native ? resident_open(save_config_path, O_WRONLY | O_CREAT | O_TRUNC, 0600) :
+                  open(save_config_path, O_WRONLY | O_CREAT | O_TRUNC, 0600);
     if (fd < 0) {
         if (!native) clock_diag("config.save.failed", (unsigned)errno);
         return false;
@@ -338,50 +343,54 @@ static bool choose_bool(const char *heading, const char *label, bool *value) {
 }
 
 static void countdown_options(Clock *clock) {
-    const char *items[] = {
-        L("Start by duration", "按时长开始", "Démarrer pour une durée"),
-        L("Start until date/time", "按目标时间开始", "Fin à une date/heure"),
-        L("Use a preset", "选用预设", "Durée prédéfinie"),
-        clock->reboot ? L("Restart at end: on", "到期重启：开", "Redémarrage à la fin : oui") :
-                        L("Restart at end: off", "到期重启：关", "Redémarrage à la fin : non"),
-        L("Stop countdown", "停止倒计时", "Arrêter le minuteur")
-    };
-    int action = clock_ui_menu(clock, L("Countdown", "倒计时", "Minuteur"), items, 5, false);
-    if (action == 0) {
-        uint32_t delay;
-        if (!duration(&delay)) return;
-        clock_start(clock, resident_seconds(), delay);
-    } else if (action == 1) {
-        ClockDate date;
-        clock_to_date(clock_time(clock, resident_seconds()), &date);
-        if (!edit_date_time(&date, true, true, L("Target time", "目标时间", "Heure cible"))) return;
-        if (!clock_target(clock, resident_seconds(), &date)) {
-            ui_message(title, L("Choose a future time before 2106-02-07 06:28:16.",
-                "请选择未来时间，最晚为 2106-02-07 06:28:15。",
-                "Choisissez une date future, au plus tard le 2106-02-07 à 06:28:15."));
-            return;
-        }
-    } else if (action == 2) {
-        const char *presets[] = {L("3 min", "3 分钟", "3 min"), L("5 min", "5 分钟", "5 min"),
-            L("15 min", "15 分钟", "15 min"), L("30 min", "30 分钟", "30 min"),
-            L("1 hour", "1 小时", "1 heure"), L("2 hours", "2 小时", "2 heures"),
-            L("3 hours", "3 小时", "3 heures")};
-        static const uint32_t delays[] = {180, 300, 900, 1800, 3600, 7200, 10800};
-        int preset = clock_ui_menu(clock, L("Preset", "预设", "Préréglage"), presets, 7, false);
-        if (preset < 0) return;
-        clock_start(clock, resident_seconds(), delays[preset]);
-    } else if (action == 3) {
-        bool reboot = clock->reboot;
-        if (!choose_bool(L("Restart at end", "到期重启", "Redémarrage à la fin"),
-                L("Restart when time is up", "时间到后重启", "Redémarrer à la fin"), &reboot)) return;
-        if (reboot && !clock->reboot && ui_confirm(title,
-                L("Restart when time is up? Save your work first.", "时间到后将重启，请先保存文档。",
-                  "Redémarrer à la fin ? Enregistrez vos documents."),
-                L("Enable", "启用", "Activer"), L("Cancel", "取消", "Annuler")) != 1) return;
-        clock->reboot = reboot;
-    } else if (action == 4) clock_stop(clock);
-    else return;
-    service(clock);
+    int action = 0;
+    for (;;) {
+        const char *items[] = {
+            L("Start by duration", "按时长开始", "Démarrer pour une durée"),
+            L("Start until date/time", "按目标时间开始", "Fin à une date/heure"),
+            L("Use a preset", "选用预设", "Durée prédéfinie"),
+            clock->reboot ? L("Restart at end: on", "到期重启：开", "Redémarrage à la fin : oui") :
+                            L("Restart at end: off", "到期重启：关", "Redémarrage à la fin : non"),
+            L("Stop countdown", "停止倒计时", "Arrêter le minuteur")
+        };
+        action = clock_ui_menu(clock, L("Countdown", "倒计时", "Minuteur"), items, 5, false, action);
+        if (action == 0) {
+            uint32_t delay;
+            if (!duration(&delay)) continue;
+            clock_start(clock, resident_seconds(), delay);
+        } else if (action == 1) {
+            ClockDate date;
+            clock_to_date(clock_time(clock, resident_seconds()), &date);
+            if (!edit_date_time(&date, true, true, L("Target time", "目标时间", "Heure cible"))) continue;
+            if (!clock_target(clock, resident_seconds(), &date)) {
+                ui_message(title, L("Choose a future time before 2106-02-07 06:28:16.",
+                    "请选择未来时间，最晚为 2106-02-07 06:28:15。",
+                    "Choisissez une date future, au plus tard le 2106-02-07 à 06:28:15."));
+                continue;
+            }
+        } else if (action == 2) {
+            const char *presets[] = {L("3 min", "3 分钟", "3 min"), L("5 min", "5 分钟", "5 min"),
+                L("15 min", "15 分钟", "15 min"), L("30 min", "30 分钟", "30 min"),
+                L("1 hour", "1 小时", "1 heure"), L("2 hours", "2 小时", "2 heures"),
+                L("3 hours", "3 小时", "3 heures")};
+            static const uint32_t delays[] = {180, 300, 900, 1800, 3600, 7200, 10800};
+            int preset = clock_ui_menu(clock, L("Preset", "预设", "Préréglage"), presets, 7, false, 0);
+            if (preset < 0) continue;
+            clock_start(clock, resident_seconds(), delays[preset]);
+        } else if (action == 3) {
+            bool reboot = clock->reboot;
+            if (!choose_bool(L("Restart at end", "到期重启", "Redémarrage à la fin"),
+                    L("Restart when time is up", "时间到后重启", "Redémarrer à la fin"), &reboot)) continue;
+            if (reboot && !clock->reboot && ui_confirm(title,
+                    L("Restart when time is up? Save your work first.", "时间到后将重启，请先保存文档。",
+                      "Redémarrer à la fin ? Enregistrez vos documents."),
+                    L("Enable", "启用", "Activer"), L("Cancel", "取消", "Annuler")) != 1) continue;
+            clock->reboot = reboot;
+        } else if (action == 4) clock_stop(clock);
+        else return;
+        service(clock);
+        return;
+    }
 }
 
 static void screen_options(Clock *clock) {
@@ -422,8 +431,9 @@ static void options(Clock *clock) {
         L("Screen", "屏幕", "Écran"), L("Check on boot", "开机校时", "Vérifier au démarrage"),
         L("Enable startup", "设为开机启动", "Démarrage automatique"), L("About", "关于", "À propos")
     };
+    int choice = 0;
     for (;;) {
-        int choice = clock_ui_menu(clock, L("Clock settings", "时钟设置", "Réglages de l'horloge"), items, 8, false);
+        choice = clock_ui_menu(clock, L("Clock settings", "时钟设置", "Réglages de l'horloge"), items, 8, false, choice);
         if (choice < 0) return;
         if (choice == 0) display_options(clock);
         else if (choice == 1 || choice == 2) change_time(clock, choice == 1);
@@ -436,9 +446,9 @@ static void options(Clock *clock) {
             "Copyright (c) 2014 Levak\nXavier Andreani, 2016", "GPL-3.0-or-later");
         service(clock);
         if (!save_config(clock, false)) ui_message(title, L(
-            "Settings active. Could not save " SAVE_CONFIG_PATH ".",
-            "设置已生效，写入失败：" SAVE_CONFIG_PATH,
-            "Réglages actifs. Enregistrement impossible : " SAVE_CONFIG_PATH));
+            "Settings active. Could not save " SAVE_CONFIG_NAME ".",
+            "设置已生效，写入失败：" SAVE_CONFIG_NAME,
+            "Réglages actifs. Enregistrement impossible : " SAVE_CONFIG_NAME));
     }
 }
 
@@ -479,7 +489,7 @@ static bool uninstall(Clock *clock) {
     clock_stop(clock);
     clock->visible = false;
     clock->disabled = true;
-    if (remove(CONFIG_PATH) && errno != ENOENT) {
+    if (remove(config_file) && errno != ENOENT) {
         ui_message(title, L("Could not delete nclock.cfg.", "删除 nclock.cfg 失败。", "Suppression de nclock.cfg impossible."));
         return false;
     }
@@ -498,6 +508,27 @@ int app_run(int argc, char **argv) {
     bool startup = nl_isstartup();
     const char *error = NULL, *name;
     Clock *clock;
+    clock = resident_find(0x4e434c4bu, NKITS_BUILD_ID, sizeof(state), &error);
+    if (error) {
+        if (!startup) ui_message(title, ui_error(error));
+        return 1;
+    }
+    char legacy[FILENAME_MAX];
+    const char *documents = get_documents_dir();
+    if (!browser_join_path(legacy, sizeof(legacy), documents, CONFIG_NAME) ||
+        !config_path(config_file, sizeof(config_file), documents, CONFIG_NAME, legacy)
+#ifdef NCLOCK_DIAGNOSTIC
+        || !browser_join_path(legacy, sizeof(legacy), documents, SAVE_CONFIG_NAME)
+        || !config_path(save_config_path, sizeof(save_config_path), documents, SAVE_CONFIG_NAME, legacy)
+#endif
+    ) {
+        if (!startup) ui_message(title, L("Cannot move clock settings to ndless/nkits.",
+            "无法将时钟设置移至 ndless/nkits。", "Impossible de déplacer les réglages vers ndless/nkits."));
+        return 1;
+    }
+#ifdef NCLOCK_DIAGNOSTIC
+    if (!clock_diag_start(NKITS_BUILD_ID, config_file)) return 1;
+#endif
     clock_diag("app.entry", startup);
     if (nl_ndless_rev() < 2023) {
         if (!startup) ui_message(title, L("Ndless r2023 required.", "需要 Ndless r2023。", "Ndless r2023 requis."));
@@ -523,7 +554,7 @@ int app_run(int argc, char **argv) {
         ui_confirm(title, L("Uninstall nClock?", "卸载 nClock？", "Désinstaller nClock ?"),
             L("Uninstall", "卸载", "Désinstaller"), L("Cancel", "取消", "Annuler")) != 1) return 0;
     clock_diag("resident.install.before", 0);
-    clock = resident_install(0x4e434c4bu, NKITS_BUILD_ID, &state, sizeof(state), tick, event, &fresh, &error);
+    if (!clock) clock = resident_install(0x4e434c4bu, NKITS_BUILD_ID, &state, sizeof(state), tick, event, &fresh, &error);
 #ifdef NCLOCK_DIAGNOSTIC
     diag_clock = clock;
     if (clock) clock->foreground = true;
@@ -581,8 +612,9 @@ int app_run(int argc, char **argv) {
         clock_diag("ui.open.after", opened);
         if (!opened) ui_message(title, L("Cannot open the clock display.", "打开时钟界面失败。", "Affichage de l'horloge indisponible."));
         else {
+            int choice = 0;
             for (;;) {
-                int choice = clock_ui_menu(clock, title, items, 3, true);
+                choice = clock_ui_menu(clock, title, items, 3, true, choice);
                 clock_diag("menu.after", (unsigned)choice);
 #ifdef NCLOCK_DIAGNOSTIC
                 if (!diag_frame) clock_diag_abort(L("Stopped before displaying the clock.", "时钟画面显示前已停止。", "Arrêt avant l'affichage de l'horloge."));
@@ -591,9 +623,9 @@ int app_run(int argc, char **argv) {
                 else if (choice == 1) countdown_options(clock);
                 else break;
                 if (choice == 1 && !save_config(clock, false)) ui_message(title, L(
-                    "Settings active. Could not save " SAVE_CONFIG_PATH ".",
-                    "设置已生效，写入失败：" SAVE_CONFIG_PATH,
-                    "Réglages actifs. Enregistrement impossible : " SAVE_CONFIG_PATH));
+                    "Settings active. Could not save " SAVE_CONFIG_NAME ".",
+                    "设置已生效，写入失败：" SAVE_CONFIG_NAME,
+                    "Réglages actifs. Enregistrement impossible : " SAVE_CONFIG_NAME));
             }
             clock_diag("ui.close.before", 0);
             clock_ui_close();
@@ -608,9 +640,9 @@ int app_run(int argc, char **argv) {
 #endif
     clock->foreground = false;
     if (!save_config(clock, false) && !startup)
-        ui_message(title, L("Settings active. Could not save " SAVE_CONFIG_PATH ".",
-            "设置已生效，写入失败：" SAVE_CONFIG_PATH,
-            "Réglages actifs. Enregistrement impossible : " SAVE_CONFIG_PATH));
+        ui_message(title, L("Settings active. Could not save " SAVE_CONFIG_NAME ".",
+            "设置已生效，写入失败：" SAVE_CONFIG_NAME,
+            "Réglages actifs. Enregistrement impossible : " SAVE_CONFIG_NAME));
 #ifdef NCLOCK_DIAGNOSTIC
     clock_diag("app.finish", diag_frame);
     clock_diag_finish(diag_frame ? 0 : 1);

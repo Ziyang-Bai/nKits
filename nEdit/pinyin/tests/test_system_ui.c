@@ -1,0 +1,242 @@
+#include "ime_ui.h"
+#include "common/resident.h"
+
+#include <stdio.h>
+#include <stdlib.h>
+#include <string.h>
+
+#define CHECK(condition) do { \
+    if (!(condition)) { \
+        fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #condition); \
+        exit(1); \
+    } \
+} while (0)
+
+#define PIXELS (UI_WIDTH * UI_HEIGHT)
+
+static uint16_t frame[PIXELS], cache[PIXELS], expected[PIXELS];
+static uint16_t strings[16][UI_LINE_UNITS], ink;
+static unsigned string_count;
+static int string_x[16], string_width[16];
+static unsigned begin_count, finish_count, port_count;
+static void *active_port;
+static int clip_x, clip_y, clip_width, clip_height;
+
+unsigned resident_lock(void) {
+    return 0;
+}
+
+void resident_unlock(unsigned mask) {
+    (void)mask;
+}
+
+volatile uint16_t *resident_framebuffer(void) {
+    return frame;
+}
+
+static int begin(Gc gc) {
+    ++begin_count;
+    gc[8] = gc[10] = gc[12] = gc[13] = gc[16] = gc[17] = gc;
+    int *context = gc[9];
+    context[5] = 17;
+    context[6] = 23;
+    active_port = gc[10];
+    return 0;
+}
+
+static void finish(Gc gc) {
+    ++finish_count;
+    gc[8] = gc[12] = gc[13] = gc[16] = gc[17] = gc[9];
+    int *context = gc[9];
+    context[5] = 31;
+    context[6] = 41;
+    active_port = gc[10];
+}
+
+static void font(Gc gc, gui_gc_Font value) {
+    (void)gc;
+    CHECK(value == Regular10);
+}
+
+static void color(Gc gc, int red, int green, int blue) {
+    (void)gc;
+    ink = (uint16_t)(((red >> 3) << 11) | ((green >> 2) << 5) | (blue >> 3));
+}
+
+static void clip(Gc gc, int x, int y, int width, int height, gui_gc_ClipRectOp op) {
+    (void)gc;
+    CHECK(op == GC_CRO_SET);
+    CHECK(x >= 0 && y >= 0 && x + width <= UI_WIDTH && y + height <= UI_HEIGHT);
+    clip_x = x;
+    clip_y = y;
+    clip_width = width;
+    clip_height = height;
+}
+
+static void fill(Gc gc, int x, int y, int width, int height) {
+    (void)gc;
+    CHECK(x >= clip_x && y >= clip_y);
+    CHECK(x + width <= clip_x + clip_width && y + height <= clip_y + clip_height);
+    for (int row = y; row < y + height; ++row)
+        for (int column = x; column < x + width; ++column)
+            cache[row * UI_WIDTH + column] = ink;
+}
+
+static void text(Gc gc, char *value, int x, int y, gui_gc_StringMode mode) {
+    (void)gc;
+    CHECK(mode == (GC_SM_MIDDLE | GC_SM_NORMAL));
+    CHECK(x == clip_x && y == clip_y + clip_height / 2);
+    CHECK(string_count < sizeof(strings) / sizeof(*strings));
+    string_x[string_count] = clip_x;
+    string_width[string_count] = clip_width;
+    const uint16_t *line = (const uint16_t *)value;
+    unsigned i = 0;
+    do {
+        CHECK(i < UI_LINE_UNITS);
+        strings[string_count][i] = line[i];
+    } while (line[i++]);
+    ++string_count;
+}
+
+static void set_port(void *port) {
+    ++port_count;
+    active_port = port;
+}
+
+static bool rendered(const char *value) {
+    uint16_t line[UI_LINE_UNITS];
+    int length = ui_utf8_to_u16(value, line, UI_LINE_UNITS);
+    for (unsigned i = 0; i < string_count; ++i)
+        if (!memcmp(strings[i], line, (length + 1) * sizeof(*line))) return true;
+    return false;
+}
+
+static unsigned overlay(ImeUi *ui) {
+    ime_ui_paint(ui);
+    CHECK(active_port == ui->source);
+    CHECK(begin_count == finish_count && begin_count == 2 * port_count);
+    for (unsigned y = 0; y < UI_HEIGHT; ++y) {
+        for (unsigned x = 0; x < UI_WIDTH; ++x) {
+            unsigned at = y * UI_WIDTH + x;
+            bool inside = x >= ui->x && x < ui->x + ui->width &&
+                          y >= ui->y && y < ui->y + ui->height;
+            CHECK(frame[at] == (inside ? cache[at] : expected[at]));
+        }
+    }
+    return (ui->y + ui->height / 2) * UI_WIDTH + ui->x + 2;
+}
+
+static void underlay(ImeUi *ui) {
+    unsigned middle = overlay(ui);
+    frame[middle] = expected[middle] = 0x4567;
+    ime_ui_paint(ui);
+    CHECK(frame[middle] == cache[middle]);
+    ime_ui_restore(ui);
+    CHECK(!memcmp(frame, expected, sizeof(frame)));
+
+    ime_ui_show(ui);
+    overlay(ui);
+    frame[middle] = expected[middle] = 0x9876;
+    ime_ui_restore(ui);
+    CHECK(!memcmp(frame, expected, sizeof(frame)));
+
+    ime_ui_show(ui);
+    overlay(ui);
+    for (unsigned i = 0; i < PIXELS; ++i) frame[i] = expected[i] = 0x2222;
+    ime_ui_hide(ui);
+    ime_ui_restore(ui);
+    ime_ui_paint(ui);
+    CHECK(!memcmp(frame, expected, sizeof(frame)));
+}
+
+int main(void) {
+    void *source[18] = {0}, *canvas[18] = {0};
+    int source_context[7] = {0}, canvas_context[7] = {0};
+    for (unsigned i = 0; i < 18; ++i) {
+        source[i] = source_context;
+        canvas[i] = canvas_context;
+    }
+    void *saved_source[18], *saved_canvas[18];
+    memcpy(saved_source, source, sizeof(source));
+    memcpy(saved_canvas, canvas, sizeof(canvas));
+    ImeUi ui = {0};
+    ui.canvas.gc = canvas;
+    ui.source = source;
+    ui.pixels = cache;
+    ui.begin = begin;
+    ui.finish = finish;
+    ui.font = font;
+    ui.color = color;
+    ui.clip = clip;
+    ui.fill = fill;
+    ui.draw = text;
+    ui.format = snprintf;
+    ui.set_port = set_port;
+    for (unsigned i = 0; i < PIXELS; ++i)
+        frame[i] = expected[i] = 0x8000u | (i & 0x7fffu);
+
+    ime_ui_hint(&ui, true);
+    CHECK(!string_count && !ui.visible && !ui.backed && !begin_count);
+    ime_ui_paint(&ui);
+    CHECK(!memcmp(frame, expected, sizeof(frame)));
+
+    string_count = 0;
+    ime_ui_hint(&ui, false);
+    CHECK(rendered("英") && !rendered("中") && string_count == 1 && ui.visible);
+    CHECK(ui.y >= UI_HEIGHT - 32 && ui.width <= 40 && ui.height <= 32);
+    underlay(&ui);
+    string_count = 0;
+    ime_ui_hint(&ui, false);
+    overlay(&ui);
+    string_count = 0;
+    ime_ui_hint(&ui, true);
+    CHECK(!string_count && !ui.visible && !ui.backed);
+    ime_ui_paint(&ui);
+    CHECK(!memcmp(frame, expected, sizeof(frame)));
+
+    ime_ui_hint(&ui, false);
+    overlay(&ui);
+    ImeView view = {"nihao", {"你好", "你", "好"}, 3, 0, 0, 3};
+    string_count = 0;
+    ime_ui_draw(&ui, &view);
+    CHECK(!rendered("中") && rendered("nihao") && rendered("你好") && rendered("1/1"));
+    CHECK(rendered("1") && rendered("2") && rendered("3") && !rendered("4"));
+    CHECK(string_x[0] == 6 && string_width[0] == 222);
+    CHECK(ui.x == 0 && ui.y == 126 && ui.width == UI_WIDTH && ui.height == UI_HEIGHT - 126);
+    underlay(&ui);
+
+    ImeView empty = {"zzzz", {0}, 0, 0, 0, 0};
+    string_count = 0;
+    ime_ui_draw(&ui, &empty);
+    CHECK(rendered("zzzz") && rendered("无候选字") && rendered("0/0"));
+    CHECK(!rendered("中") && string_count == 3);
+    for (unsigned i = 0; i < NEDIT_IME_CANDIDATES; ++i) {
+        char number[] = {(char)('1' + i), '\0'};
+        CHECK(!rendered(number));
+    }
+    overlay(&ui);
+    string_count = 0;
+    ime_ui_hint(&ui, true);
+    CHECK(!string_count && !ui.visible && !ui.backed);
+    ime_ui_paint(&ui);
+    CHECK(!memcmp(frame, expected, sizeof(frame)));
+
+    string_count = 0;
+    ime_ui_draw(&ui, &view);
+    overlay(&ui);
+    string_count = 0;
+    ime_ui_hint(&ui, false);
+    CHECK(rendered("英"));
+    overlay(&ui);
+    ime_ui_restore(&ui);
+    CHECK(!memcmp(frame, expected, sizeof(frame)));
+    CHECK(begin_count == finish_count && begin_count == 2 * port_count);
+    CHECK(active_port == source);
+    CHECK(!memcmp(source, saved_source, sizeof(source)));
+    CHECK(!memcmp(canvas, saved_canvas, sizeof(canvas)));
+    for (unsigned i = 0; i < 7; ++i)
+        CHECK(source_context[i] == 0 && canvas_context[i] == 0);
+
+    puts("system pinyin overlay tests passed");
+    return 0;
+}

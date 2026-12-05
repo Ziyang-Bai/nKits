@@ -28,41 +28,43 @@ static int manage_chapter_rules(Gc gc, AppState *app, const char *data_dir, Read
     uint16_t rows[MAX_CHAPTER_PATTERNS + 1][CHAPTER_PATTERN_LEN];
     uint16_t input[CHAPTER_PATTERN_LEN];
     static const uint16_t empty[1] = {0};
-    ChapterRules before;
-    int pick;
-    int result;
-    int changed = 0;
-    uint32_t i;
-
-    memset(rows, 0, sizeof(rows));
-    ui_utf8_to_u16(TXT_ADD_CHAPTER_RULE, rows[0], CHAPTER_PATTERN_LEN);
-    for (i = 0; i < app->chapter_rules.count; ++i)
-        copy_u16(rows[i + 1], CHAPTER_PATTERN_LEN, app->chapter_rules.patterns[i]);
-    pick = choose_u16_list(gc, app, TXT_CHAPTER_RULES, rows[0], CHAPTER_PATTERN_LEN,
-                           (int)app->chapter_rules.count + 1);
-    if (pick < 0) return 0;
-    before = app->chapter_rules;
-    if (pick == 0) {
-        if (!request_u16_input(TXT_CHAPTER_RULES, TXT_RULE_INPUT_HINT, empty,
-                               input, CHAPTER_PATTERN_LEN)) return 0;
-        result = chapter_rules_add(&app->chapter_rules, input);
-        if (result == 1) changed = 1;
-        else if (result == -1) app_message(gc, app, TXT_CHAPTER_RULES, TXT_RULE_DUPLICATE);
-        else if (result == -2) app_message(gc, app, TXT_CHAPTER_RULES, TXT_RULE_FULL);
-        else app_message(gc, app, TXT_CHAPTER_RULES, TXT_RULE_INVALID);
-    } else {
-        const char *actions[] = {L("删除", "Delete", "Supprimer"), L("取消", "Cancel", "Annuler")};
-        if (choose_list(gc, app, TXT_CHAPTER_RULES, actions, 2) == 0)
-            changed = chapter_rules_remove(&app->chapter_rules, (uint32_t)pick - 1);
+    int selected = 0, top = 0;
+    for (;;) {
+        ChapterRules before;
+        int pick;
+        int result;
+        int changed = 0;
+        uint32_t i;
+        memset(rows, 0, sizeof(rows));
+        ui_utf8_to_u16(TXT_ADD_CHAPTER_RULE, rows[0], CHAPTER_PATTERN_LEN);
+        for (i = 0; i < app->chapter_rules.count; ++i)
+            copy_u16(rows[i + 1], CHAPTER_PATTERN_LEN, app->chapter_rules.patterns[i]);
+        pick = choose_list_rows(gc, app, TXT_CHAPTER_RULES, NULL, rows[0], CHAPTER_PATTERN_LEN,
+                               (int)app->chapter_rules.count + 1, -1, &selected, &top);
+        if (pick < 0) return 0;
+        before = app->chapter_rules;
+        if (pick == 0) {
+            if (!request_u16_input(TXT_CHAPTER_RULES, TXT_RULE_INPUT_HINT, empty,
+                                   input, CHAPTER_PATTERN_LEN)) continue;
+            result = chapter_rules_add(&app->chapter_rules, input);
+            if (result == 1) changed = 1;
+            else if (result == -1) app_message(gc, app, TXT_CHAPTER_RULES, TXT_RULE_DUPLICATE);
+            else if (result == -2) app_message(gc, app, TXT_CHAPTER_RULES, TXT_RULE_FULL);
+            else app_message(gc, app, TXT_CHAPTER_RULES, TXT_RULE_INVALID);
+        } else {
+            const char *actions[] = {L("删除", "Delete", "Supprimer"), L("取消", "Cancel", "Annuler")};
+            if (choose_list(gc, app, TXT_CHAPTER_RULES, actions, 2) == 0)
+                changed = chapter_rules_remove(&app->chapter_rules, (uint32_t)pick - 1);
+        }
+        if (!changed) continue;
+        if (!storage_save_app(app, data_dir)) {
+            app->chapter_rules = before;
+            debug_fail_errno("manage_chapter_rules:save", data_dir);
+            return -1;
+        }
+        if (reader) return reader_reindex(reader);
+        return 1;
     }
-    if (!changed) return 0;
-    if (!storage_save_app(app, data_dir)) {
-        app->chapter_rules = before;
-        debug_fail_errno("manage_chapter_rules:save", data_dir);
-        return -1;
-    }
-    if (reader) return reader_reindex(reader);
-    return 1;
 }
 
 static int run_settings_item(Gc gc, AppState *app, const char *data_dir, Reader *r,

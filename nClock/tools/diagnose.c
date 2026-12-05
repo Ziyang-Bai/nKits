@@ -14,7 +14,7 @@
 #define NCLOCK_DIAGNOSTIC_MARKER_CACHE 1
 #endif
 
-static char report_path[80];
+static char report_path[FILENAME_MAX];
 static unsigned sequence;
 static bool active, starting, failed, finished, startup, cancelled, hardware, cx2;
 static scr_type_t layout = SCR_TYPE_INVALID;
@@ -177,7 +177,7 @@ void clock_diag_finish(int result) {
     if (!ok) failed = true;
     resident_unlock(mask);
     if (!startup) {
-        char message[320];
+        char message[FILENAME_MAX + 240];
         snprintf(message, sizeof(message), "%s\n%s\nRestart the calculator before running nClock or this diagnostic again.\n"
                  "If it froze, note the last on-screen D number and send the report after restart.",
                  failed ? "Report write failed; the report may be incomplete:" :
@@ -190,7 +190,7 @@ void clock_diag_finish(int result) {
     errno = saved_errno;
 }
 
-bool clock_diag_start(const char *build) {
+bool clock_diag_start(const char *build, const char *config) {
     int saved_errno = errno;
     unsigned mask = resident_lock();
     resident_unlock(mask);
@@ -235,7 +235,7 @@ bool clock_diag_start(const char *build) {
             if (words[i] != expected[i]) checked = false;
         }
     struct stat st;
-    int config_status = stat("/documents/nclock.cfg", &st);
+    int config_status = stat(config, &st);
     int config_errno = config_status ? errno : 0;
     file = fopen(report_path, "a");
     if (!file) goto error;
@@ -244,8 +244,8 @@ bool clock_diag_start(const char *build) {
                  model, subtype, cx2, revision, (unsigned long)marker,
                  hardware ? "CX" : "unavailable", (int)layout) >= 0;
     if (!config_status) {
-        if (fprintf(file, "config=/documents/nclock.cfg\nconfig_size=%ld\n", (long)st.st_size) < 0) ok = false;
-    } else if (fprintf(file, "config=/documents/nclock.cfg\nconfig_state=%s\nconfig_errno=%d\n",
+        if (fprintf(file, "config=%s\nconfig_size=%ld\n", config, (long)st.st_size) < 0) ok = false;
+    } else if (fprintf(file, "config=%s\nconfig_state=%s\nconfig_errno=%d\n", config,
                        config_errno == ENOENT ? "absent" : "stat_failed", config_errno) < 0) ok = false;
     if (cx2) {
         if (fprintf(file, "brightness_entries_checked=%u\n", checked) < 0) ok = false;
@@ -266,7 +266,7 @@ bool clock_diag_start(const char *build) {
         return false;
     }
 
-    char message[288];
+    char message[FILENAME_MAX + 240];
     snprintf(message, sizeof(message), "At the date check choose Keep. This test stops after one clock frame.\n"
              "If it freezes: photograph the D stage, reset, then send:\n%s\n"
              "Restart before running nClock again.", report_path);
@@ -296,7 +296,7 @@ error:
     starting = false;
     resident_unlock(mask);
     if (!startup) {
-        char message[240];
+        char message[FILENAME_MAX + 160];
         snprintf(message, sizeof(message), "Cannot create or save the diagnostic report. Free internal storage and retry.\n"
                  "No clock test was started.\n%s", active ? report_path : "");
         ui_message("nClock diagnostics", message);

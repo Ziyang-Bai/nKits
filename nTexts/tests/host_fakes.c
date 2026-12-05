@@ -1,5 +1,6 @@
 #include <ngc.h>
 #include <errno.h>
+#undef rename
 #include <stdio.h>
 #include <stdarg.h>
 
@@ -8,10 +9,11 @@ int host_rename_errno = ENOSYS;
 int host_char_width = 8;
 const char *host_documents_dir = ".";
 
-int rename(const char *old_path, const char *new_path) {
+int host_test_rename(const char *old_path, const char *new_path) {
+    ++host_rename_calls;
+    if (!host_rename_errno) return rename(old_path, new_path);
     (void)old_path;
     (void)new_path;
-    ++host_rename_calls;
     errno = host_rename_errno;
     return -1;
 }

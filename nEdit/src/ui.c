@@ -302,6 +302,7 @@ static int wait_browser_key(void) {
 static char *browse_for_file(Ui *ui, const char *initial) {
     BrowserItem *items;
     char directory[NEDIT_PATH_MAX];
+    char parent_selection[BROWSER_NAME_MAX] = "";
     const char *documents = get_documents_dir();
     size_t count = 0, selected = 0, top = 0;
     char *result = NULL;
@@ -319,6 +320,10 @@ static char *browse_for_file(Ui *ui, const char *initial) {
         if (!browser_load_directory(directory, items, &count, sizeof(directory))) {
             ui_message(L("Open failed", "打开失败"), L("Cannot read this directory", "无法读取此目录"));
             break;
+        }
+        if (parent_selection[0]) {
+            selected = browser_find_item(items, count, parent_selection);
+            parent_selection[0] = '\0';
         }
         if (selected >= count) selected = count ? count - 1 : 0;
         if (top > selected) top = selected;
@@ -352,6 +357,7 @@ static char *browse_for_file(Ui *ui, const char *initial) {
             }
         } else if (key == 4) {
             if (!strcmp(directory, documents)) break;
+            snprintf(parent_selection, sizeof(parent_selection), "%s", base_name(directory));
             browser_parent_directory(directory, documents); selected = top = 0;
         }
     }

@@ -57,6 +57,8 @@ int ntexts_app_main(int argc, char **argv) {
         int key;
         int recent_count;
         int total;
+        char home_path[512];
+        int home_action;
         draw_home(gc, &app, sel, home_top);
         if (shortcut_hints(gc, &app, data_dir, SHORTCUT_HOME, 0, 0)) continue;
         key = wait_key();
@@ -67,6 +69,10 @@ int ntexts_app_main(int argc, char **argv) {
         }
         recent_count = app.recent_count > MAX_RECENTS ? MAX_RECENTS : (int)app.recent_count;
         total = recent_count + 2;
+        home_action = sel - recent_count;
+        home_path[0] = 0;
+        if (key != 1 && key != 2 && sel < recent_count)
+            snprintf(home_path, sizeof(home_path), "%s", app.recents[sel].path);
         if (key == 1) sel = sel > 0 ? sel - 1 : total - 1;
         else if (key == 2) sel = sel + 1 < total ? sel + 1 : 0;
         else if ((key == 3 || key == 4) && sel == recent_count + 1)
@@ -75,7 +81,6 @@ int ntexts_app_main(int argc, char **argv) {
             memset(selected, 0, sizeof(selected));
             if (browse_files(gc, &app, data_dir, selected, sizeof(selected))) {
                 open_reader(selected, gc, &app, data_dir);
-                sel = home_top = 0;
             }
         } else if (key == 13) {
             settings_menu(gc, &app, data_dir, NULL);
@@ -89,12 +94,10 @@ int ntexts_app_main(int argc, char **argv) {
                     if (!storage_save_app(&app, data_dir))
                         debug_fail_errno("main:remove_recent", recent_path);
                 }
-                sel = home_top = 0;
             } else if (sel == recent_count) {
                 memset(selected, 0, sizeof(selected));
                 if (browse_files(gc, &app, data_dir, selected, sizeof(selected))) {
                     open_reader(selected, gc, &app, data_dir);
-                    sel = home_top = 0;
                 }
             } else {
                 settings_menu(gc, &app, data_dir, NULL);
@@ -103,11 +106,16 @@ int ntexts_app_main(int argc, char **argv) {
             memset(selected, 0, sizeof(selected));
             if (browse_files(gc, &app, data_dir, selected, sizeof(selected))) {
                 open_reader(selected, gc, &app, data_dir);
-                sel = home_top = 0;
             }
         } else if (key == 6) break;
         recent_count = app.recent_count > MAX_RECENTS ? MAX_RECENTS : (int)app.recent_count;
         total = recent_count + 2;
+        if (key != 1 && key != 2) {
+            if (home_path[0]) {
+                for (int i = 0; i < recent_count; ++i)
+                    if (!strcmp(home_path, app.recents[i].path)) { sel = i; break; }
+            } else sel = recent_count + home_action;
+        }
         if (sel >= total) sel = total - 1;
         if (sel < 0) sel = 0;
         if (home_top > sel) home_top = sel;

@@ -26,7 +26,7 @@ jobs:
         id: ndless
         uses: Ziyang-Bai/setup-ndless@v1
         with:
-          ndless-ref: e52415fb568e92cd36ed049067b3e9c2727b84af
+          ndless-ref: 37d61aa22762171ffc9b0abf2565f13d09aec70f
       - name: Prepare build metadata
         shell: bash
         env:
@@ -83,6 +83,7 @@ jobs:
             nCapture/ncapture.tns
             nProtect/nprotect.tns
             nHide/nhide.tns
+            nConfig/nconfig.tns
             ThemeEditor/themeeditor.tns
             TaskManager/taskmanager.tns
             nTexts/nTexts.tns
@@ -102,7 +103,7 @@ jobs:
           body: |
             Alpha Testing build of nKits from ${{ github.repository }}@${{ github.sha }}.
 
-            Download the individual .tns files below. Source is available at the tagged revision. Copyright and license notices are in the corresponding source files; LICENSE and the nSee notices archive are attached.
+            Download the individual .tns files below. Source is available at the tagged revision. Copyright and license notices are in the corresponding source files; LICENSE and the nSee and nEdit notices archives are attached.
           files: |
             nHex/nhex.tns
             nHex/nhex-legacy.tns
@@ -117,6 +118,7 @@ jobs:
             nCapture/ncapture.tns
             nProtect/nprotect.tns
             nHide/nhide.tns
+            nConfig/nconfig.tns
             ThemeEditor/themeeditor.tns
             TaskManager/taskmanager.tns
             nTexts/nTexts.tns

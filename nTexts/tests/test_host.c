@@ -267,9 +267,68 @@ static int test_storage_init_documents_directory(void) {
     host_documents_dir = documents;
     result = storage_init(output, sizeof(output));
     saved_errno = errno;
-    host_documents_dir = ".";
+    host_documents_dir = test_directory;
     CHECK(!result && saved_errno == ENOTDIR);
     CHECK(strcmp(output, expected) == 0);
+    return 1;
+}
+
+static int test_app_state_location(void) {
+    AppState state, loaded;
+    TextFile text;
+    BookState book;
+    char directory[600], legacy[640], target[640], book_path[640];
+    unsigned char *data;
+    size_t size;
+    struct stat st;
+    CHECK(storage_init(directory, sizeof(directory)));
+    snprintf(legacy, sizeof(legacy), "%s/app.state", directory);
+    make_path(target, sizeof(target), "ndless/nkits/ntexts.state");
+    remove(target);
+    storage_app_defaults(&state);
+    state.theme = 2;
+    state.locale = 1;
+    CHECK(write_checked_raw(legacy, &state, sizeof(state)));
+    host_rename_errno = 0;
+    CHECK(storage_load_app(&loaded, directory));
+    CHECK(loaded.theme == 2 && loaded.locale == 1);
+    CHECK(stat(legacy, &st) != 0 && errno == ENOENT);
+    data = read_bytes(target, &size);
+    CHECK(data && size == sizeof(state) + 4 && !memcmp(data, &state, sizeof(state)));
+    free(data);
+
+    state.theme = 1;
+    CHECK(write_checked_raw(legacy, &state, sizeof(state)));
+    CHECK(storage_load_app(&loaded, directory) && loaded.theme == 2);
+    CHECK(stat(legacy, &st) == 0);
+    loaded.theme = 0;
+    CHECK(storage_save_app(&loaded, directory));
+    data = read_bytes(legacy, &size);
+    CHECK(data && size == sizeof(state) + 4 && !memcmp(data, &state, sizeof(state)));
+    free(data);
+    CHECK(storage_load_app(&loaded, directory) && loaded.theme == 0);
+
+    CHECK(remove(target) == 0);
+    host_rename_errno = EACCES;
+    CHECK(!storage_load_app(&loaded, directory));
+    CHECK(!storage_save_app(&state, directory));
+    CHECK(stat(target, &st) != 0 && errno == ENOENT && stat(legacy, &st) == 0);
+    data = read_bytes(legacy, &size);
+    CHECK(data && size == sizeof(state) + 4 && !memcmp(data, &state, sizeof(state)));
+    free(data);
+    host_rename_errno = 0;
+    CHECK(storage_load_app(&loaded, directory) && loaded.theme == 1);
+
+    memset(&text, 0, sizeof(text));
+    strcpy(text.path, "unchanged-book.txt");
+    text.encoding = TEXT_UTF8;
+    storage_book_defaults(&book, &text);
+    CHECK(storage_save_book(&book, directory));
+    storage_book_path(book_path, sizeof(book_path), directory, text.path, "state");
+    CHECK(stat(book_path, &st) == 0);
+    CHECK(storage_load_book(&book, &text, directory));
+    CHECK(remove(book_path) == 0 && remove(target) == 0);
+    host_rename_errno = ENOSYS;
     return 1;
 }
 
@@ -821,7 +880,7 @@ static int test_app_state_integrity_and_v3_migration(void) {
     size_t size;
     uint16_t empty_query[QUERY_LEN] = {0};
 
-    make_path(path, sizeof(path), "app.state");
+    make_path(path, sizeof(path), "ndless/nkits/ntexts.state");
     remove(path);
     storage_app_defaults(&state);
     storage_add_history(&state, empty_query);
@@ -938,7 +997,7 @@ static int test_shortcut_hints_preferences_persist(void) {
     char path[600];
     size_t i;
 
-    make_path(path, sizeof(path), "app.state");
+    make_path(path, sizeof(path), "ndless/nkits/ntexts.state");
     storage_app_defaults(&state);
     CHECK(state.version == 6 && state.shortcut_hints_disabled == 0);
     state.theme = 2;
@@ -996,7 +1055,7 @@ static int test_v5_preferences_migrate_with_hints_enabled(void) {
     chapter_rules_defaults(&old_app.chapter_rules);
     CHECK(chapter_rules_add(&old_app.chapter_rules, pattern) == 1);
     CHECK(sizeof(old_app) == 7288 && sizeof(old_app) == sizeof(AppState));
-    make_path(path, sizeof(path), "app.state");
+    make_path(path, sizeof(path), "ndless/nkits/ntexts.state");
 
     for (i = 0; i < sizeof(old_flags) / sizeof(old_flags[0]); ++i) {
         old_app.tutorial_flags = old_flags[i];
@@ -1145,7 +1204,7 @@ static int test_v4_preferences_and_bookmarks_migrate(void) {
     old_app.history_count = 1;
     old_app.history[0][0] = 0x65e5;
     chapter_rules_defaults(&old_app.chapter_rules);
-    make_path(path, sizeof(path), "app.state");
+    make_path(path, sizeof(path), "ndless/nkits/ntexts.state");
     CHECK(write_checked_raw(path, &old_app, sizeof(old_app)));
     CHECK(storage_load_app(&app, test_directory));
     CHECK(app.version == 6 && app.locale == 0 && app.font_choice == 2 && app.theme == 1);
@@ -1568,6 +1627,7 @@ int main(int argc, char **argv) {
         {"test_crc32_known_vector", test_crc32_known_vector},
         {"test_ndless_rename_fallback", test_ndless_rename_fallback},
         {"test_storage_init_documents_directory", test_storage_init_documents_directory},
+        {"test_app_state_location", test_app_state_location},
         {"test_canonical_path_persistence_identity", test_canonical_path_persistence_identity},
         {"test_utf16_decoding_and_positions", test_utf16_decoding_and_positions},
         {"test_manual_encoding_selection", test_manual_encoding_selection},
@@ -1595,6 +1655,7 @@ int main(int argc, char **argv) {
         return 2;
     }
     test_directory = argv[1];
+    host_documents_dir = test_directory;
     for (i = 0; i < sizeof(tests) / sizeof(tests[0]); ++i) {
         if (!tests[i].function()) {
             fprintf(stderr, "%s failed\n", tests[i].name);

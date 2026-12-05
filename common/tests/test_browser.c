@@ -106,9 +106,13 @@ static bool test_directory(void) {
             CHECK(items[i].is_directory == (i < 3));
         }
     }
+    CHECK(browser_find_item(items, count, "a-dir") == 1);
+    CHECK(browser_find_item(items, count, "linked-dir") == 2);
+    CHECK(browser_find_item(items, count, "missing") == 0);
     CHECK(mkdir("empty", 0700) == 0);
     CHECK(browser_load_directory("empty", items, &count, PATH_CAPACITY));
     CHECK(count == 0);
+    CHECK(browser_find_item(items, count, "a-dir") == 0);
     count = 99;
     CHECK(!browser_load_directory("absent", items, &count, PATH_CAPACITY));
     CHECK(count == 0);

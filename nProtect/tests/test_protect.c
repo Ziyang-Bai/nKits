@@ -1,7 +1,12 @@
 #include "protect.h"
+#include "browser.h"
+#include "config_path.h"
 
 #include <assert.h>
+#include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 static void combinations(void) {
     ProtectCombo combo;
@@ -53,8 +58,40 @@ static void configuration(void) {
     assert(!protect_decode(&decoded, data, sizeof(data)));
 }
 
+static void migration(void) {
+    char root[] = "/tmp/nprotect-config-XXXXXX";
+    char legacy[512], path[512], directory[512], data[PROTECT_CONFIG_SIZE];
+    Protect protect, decoded;
+    assert(mkdtemp(root));
+    protect_defaults(&protect);
+    assert(protect_parse(&protect.combo, "CTRL+SHIFT+A"));
+    protect.enabled = false;
+    size_t size = protect_encode(&protect, data);
+    assert(browser_join_path(legacy, sizeof(legacy), root, "nprotect.cfg"));
+    FILE *file = fopen(legacy, "wb");
+    assert(file && fwrite(data, 1, size, file) == size);
+    assert(!fclose(file));
+    assert(config_path(path, sizeof(path), root, "nprotect.cfg", legacy));
+    assert(access(legacy, F_OK) == -1);
+    file = fopen(path, "rb");
+    assert(file && fread(data, 1, sizeof(data), file) == size);
+    assert(!ferror(file) && !fclose(file));
+    assert(protect_decode(&decoded, data, size));
+    assert(!decoded.enabled && decoded.combo.count == 3 &&
+        decoded.combo.keys[0] == PROTECT_KEY_CTRL &&
+        decoded.combo.keys[1] == PROTECT_KEY_SHIFT &&
+        decoded.combo.keys[2] == PROTECT_KEY_A);
+    assert(!remove(path));
+    assert(browser_join_path(directory, sizeof(directory), root, "ndless/nkits"));
+    assert(!rmdir(directory));
+    assert(browser_join_path(directory, sizeof(directory), root, "ndless"));
+    assert(!rmdir(directory));
+    assert(!rmdir(root));
+}
+
 int main(void) {
     combinations();
     configuration();
+    migration();
     return 0;
 }

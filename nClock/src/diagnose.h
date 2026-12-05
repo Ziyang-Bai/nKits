@@ -4,7 +4,7 @@
 #ifdef NCLOCK_DIAGNOSTIC
 #include <stdbool.h>
 
-bool clock_diag_start(const char *build);
+bool clock_diag_start(const char *build, const char *config);
 void clock_diag(const char *stage, unsigned detail);
 void clock_diag_mark(const char *stage, unsigned detail);
 unsigned clock_diag_step(void);

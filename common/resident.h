@@ -20,6 +20,8 @@ typedef ResidentExplore (*ResidentExplorer)(void *state);
 void *resident_install(uint32_t id, const char *build, void *state, size_t size,
                        ResidentTick tick, ResidentEvent event,
                        bool *fresh, const char **error);
+/* An absent instance returns NULL without installing hooks or allocating state. */
+void *resident_find(uint32_t id, const char *build, size_t size, const char **error);
 /* Explorer policies run before the native opener; denial takes precedence. */
 bool resident_explorer(uint32_t id, ResidentExplorer policy, const char **error);
 /* Matrix keys use the keyboard model captured at installation. */

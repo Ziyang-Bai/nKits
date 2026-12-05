@@ -25,18 +25,21 @@ endif
 EXE = nTexts
 SOURCES = main.c app.c interface.c library.c reader.c settings.c app_language.c app_log.c \
 	text_engine.c reader_index.c storage.c crc32.c chapter_rules.c file_replace.c
-OBJS = $(addprefix .build/,$(SOURCES:.c=.o)) .build/common/draw.o .build/common/ui.o
+OBJS = $(addprefix .build/,$(SOURCES:.c=.o)) .build/common/draw.o .build/common/ui.o \
+	.build/common/config_path.o .build/common/browser.o
 DEPS = $(OBJS:.o=.d)
 HOST_TEST = .build/tests/test_host
-HOST_TEST_SOURCES = tests/test_host.c tests/host_fakes.c app_language.c crc32.c chapter_rules.c file_replace.c text_engine.c reader_index.c storage.c
+HOST_TEST_SOURCES = tests/test_host.c tests/host_fakes.c app_language.c crc32.c chapter_rules.c file_replace.c text_engine.c reader_index.c storage.c \
+	../common/config_path.c ../common/browser.c
 HOST_TEST_HEADERS = app_language.h app_log.h chapter_rules.h crc32.h file_replace.h gb18030_table.h reader_index.h storage.h text_engine.h \
-	tests/fakes/libndls.h tests/fakes/ngc.h
+	tests/fakes/libndls.h tests/fakes/ngc.h ../common/config_path.h ../common/browser.h
 INTERFACE_TEST = .build/tests/test_interface
-INTERFACE_TEST_SOURCES = tests/test_interface.c interface.c ../common/draw.c storage.c \
-	crc32.c file_replace.c chapter_rules.c text_engine.c
+INTERFACE_TEST_SOURCES = tests/test_interface.c interface.c app.c library.c settings.c app_language.c ../common/draw.c storage.c \
+	crc32.c file_replace.c chapter_rules.c text_engine.c ../common/config_path.c ../common/browser.c
 INTERFACE_TEST_HEADERS = interface.h storage.h app_strings.h app_language.h app_log.h \
 	text_engine.h chapter_rules.h crc32.h file_replace.h gb18030_table.h ../version.h \
-	../common/draw.h ../common/ui.h ../common/language.h \
+	../common/draw.h ../common/ui.h ../common/language.h ../common/config_path.h ../common/browser.h \
+	app.h library.h reader.h settings.h \
 	tests/interface_fakes/libndls.h tests/interface_fakes/signal.h ../common/tests/ngc.h
 
 all: $(EXE).tns
@@ -61,7 +64,7 @@ $(EXE).tns: .build/$(EXE).elf
 
 $(HOST_TEST): $(HOST_TEST_SOURCES) $(HOST_TEST_HEADERS)
 	mkdir -p .build/tests
-	$(HOST_CC) $(HOST_CFLAGS) -Itests/fakes -I. $(HOST_TEST_SOURCES) -o $@
+	$(HOST_CC) $(HOST_CFLAGS) -Drename=host_test_rename -Itests/fakes -I. $(HOST_TEST_SOURCES) -o $@
 
 $(INTERFACE_TEST): $(INTERFACE_TEST_SOURCES) $(INTERFACE_TEST_HEADERS)
 	mkdir -p .build/tests

@@ -18,6 +18,7 @@ TI-Nspire CX / CX II 的 Ndless 原生工具集。
 | [nCapture](nCapture) | 按 **Ctrl+.** 截图 |
 | [nProtect](nProtect) | 保护文件浏览器入口 |
 | [nHide](nHide) | 隐藏文档 |
+| [nConfig](nConfig) | Ndless 配置、文件关联、启动项与系统拼音管理 |
 | [ThemeEditor](ThemeEditor) | 编辑主题 |
 | [TaskManager](TaskManager) | 任务管理器 |
 | [nUSB](#nusb) | FAT32 / exFAT U盘读写 |

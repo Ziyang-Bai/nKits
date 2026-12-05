@@ -2,6 +2,8 @@
 #include "resident.h"
 #include "ui.h"
 #include "language.h"
+#include "common/browser.h"
+#include "common/config_path.h"
 
 #include <libndls.h>
 #include <stdlib.h>
@@ -43,8 +45,13 @@ int main(void) {
     const char *error;
     bool publisher = false;
     int result = 0;
+    char settings[260], legacy[260];
+    const char *documents = get_documents_dir();
 
-    language_init("/documents/nusb.cfg");
+    if (browser_join_path(legacy, sizeof(legacy), documents, "nusb.cfg") &&
+        config_path(settings, sizeof(settings), documents, "nusb.cfg", legacy))
+        language_init(settings);
+    else language_init(NULL);
     if (!ui_init(&ui)) return 1;
     input_reset();
     error = resident_init(&publisher);
@@ -82,7 +89,7 @@ int main(void) {
     if (!result) {
         /* Publish frontend filesystem changes to the OS document browser. */
         int intmask = TCT_Local_Control_Interrupts(0);
-        refresh_osscr();
+        refresh_docbrowser(0x1B5A);
         TCT_Local_Control_Interrupts(intmask);
     }
     if (publisher) _exit(result);

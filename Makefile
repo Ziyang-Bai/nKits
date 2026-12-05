@@ -17,6 +17,7 @@ all:
 	$(MAKE) -C nCapture VERSION="$(VERSION)" COMMIT="$(COMMIT)" STAGE="$(STAGE)"
 	$(MAKE) -C nProtect VERSION="$(VERSION)" COMMIT="$(COMMIT)" STAGE="$(STAGE)"
 	$(MAKE) -C nHide VERSION="$(VERSION)" COMMIT="$(COMMIT)" STAGE="$(STAGE)"
+	$(MAKE) -C nConfig VERSION="$(VERSION)" COMMIT="$(COMMIT)" STAGE="$(STAGE)"
 	$(MAKE) -C ThemeEditor VERSION="$(VERSION)" COMMIT="$(COMMIT)" STAGE="$(STAGE)"
 	$(MAKE) -C TaskManager VERSION="$(VERSION)" COMMIT="$(COMMIT)" STAGE="$(STAGE)"
 	$(MAKE) -C nTexts VERSION="$(VERSION)" COMMIT="$(COMMIT)" STAGE="$(STAGE)"
@@ -37,6 +38,11 @@ build/test_browser: common/tests/test_browser.c common/browser.c common/browser.
 	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Icommon \
 		common/tests/test_browser.c common/browser.c -o $@
 
+build/test_config_path: common/tests/test_config_path.c common/config_path.c common/config_path.h common/browser.c common/browser.h
+	mkdir -p build
+	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Icommon \
+		common/tests/test_config_path.c common/config_path.c common/browser.c -Wl,--wrap=mkdir -o $@
+
 build/test_error: common/tests/test_error.c common/error.c common/error.h
 	mkdir -p build
 	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -Icommon \
@@ -48,12 +54,20 @@ build/test_canvas: common/tests/test_canvas.c common/tests/canvas/ui.c common/te
 		-Icommon/tests/canvas -I. -Icommon common/tests/test_canvas.c common/tests/canvas/ui.c \
 		ThemeEditor/src/ui.c common/draw.c -Wl,--gc-sections -o $@
 
-test: build/test_draw build/test_association build/test_browser build/test_error build/test_canvas
+build/test_input: common/tests/test_input.c common/tests/canvas/ui.c common/tests/canvas/ngc.h common/tests/canvas/libndls.h common/ui.c common/ui.h common/draw.c common/draw.h common/language.h version.h
+	mkdir -p build
+	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+		-Icommon/tests/canvas -I. -Icommon common/tests/test_input.c common/tests/canvas/ui.c \
+		common/draw.c -Wl,--gc-sections -o $@
+
+test: build/test_draw build/test_association build/test_browser build/test_config_path build/test_error build/test_canvas build/test_input
 	./build/test_draw
 	./build/test_association
 	./build/test_browser
+	./build/test_config_path
 	./build/test_error
 	./build/test_canvas
+	./build/test_input
 	$(MAKE) -C nHex host-test
 	$(MAKE) -C nEdit host-test
 	$(MAKE) -C nEdit/pinyin host-test
@@ -63,6 +77,7 @@ test: build/test_draw build/test_association build/test_browser build/test_error
 	$(MAKE) -C nCapture host-test
 	$(MAKE) -C nProtect host-test
 	$(MAKE) -C ThemeEditor host-test
+	$(MAKE) -C nConfig host-test
 	$(MAKE) -C TaskManager host-test
 	$(MAKE) -C nTexts host-test
 	$(MAKE) -C nSee host-test
@@ -77,8 +92,9 @@ clean:
 	$(MAKE) -C nCapture clean
 	$(MAKE) -C nProtect clean
 	$(MAKE) -C nHide clean
+	$(MAKE) -C nConfig clean
 	$(MAKE) -C ThemeEditor clean
 	$(MAKE) -C TaskManager clean
 	$(MAKE) -C nTexts clean
 	$(MAKE) -C nSee clean
-	rm -f build/test_draw build/test_association build/test_browser build/test_error build/test_canvas
+	rm -f build/test_draw build/test_association build/test_browser build/test_config_path build/test_error build/test_canvas build/test_input

@@ -15,10 +15,11 @@ CORE_SOURCES := src/main.c src/app.c src/editor.c src/text_buffer.c src/input.c 
 	src/encoding.c src/settings.c src/ime.c src/ime_ui.c
 SOURCES := $(CORE_SOURCES) src/ui.c
 COMMON_OBJECTS := build/common_draw.o build/common_ui.o build/common_association.o \
-	build/common_browser.o build/common_error.o
+	build/common_browser.o build/common_config_path.o build/common_error.o build/pinyin_loader.o
 OBJECTS := $(SOURCES:.c=.o) $(COMMON_OBJECTS)
 LEGACY_OBJECTS := $(patsubst src/%.c,build/legacy/%.o,$(CORE_SOURCES) src/ui_legacy.c) \
 	$(COMMON_OBJECTS)
+IME_PROBE_OBJECTS := build/ime_probe.o build/ime_probe_gate.o
 CPPFLAGS := -DNKITS_VERSION='"$(VERSION)"' -DNKITS_COMMIT='"$(COMMIT)"' \
 	-DNKITS_STAGE='"$(STAGE)"'
 
@@ -32,11 +33,11 @@ else
 CFLAGS += -Os
 endif
 
-.PHONY: all clean host-test FORCE
+.PHONY: all clean host-test ime-probe FORCE
 
 all: $(TARGET).tns $(TARGET)-legacy.tns
 src/ui.o build/legacy/ui_legacy.o: FORCE
-$(OBJECTS) $(LEGACY_OBJECTS): Makefile
+$(OBJECTS) $(LEGACY_OBJECTS) $(IME_PROBE_OBJECTS): Makefile
 
 src/%.o: src/%.c
 	$(GCC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
@@ -46,6 +47,10 @@ build/legacy/%.o: src/%.c
 	$(GCC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
 build/common_%.o: ../common/%.c
+	mkdir -p build
+	$(GCC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+build/pinyin_loader.o: pinyin/loader.c pinyin/loader.h
 	mkdir -p build
 	$(GCC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
@@ -64,6 +69,24 @@ $(TARGET)-legacy.tns: $(TARGET)-legacy.elf
 	$(GENZEHN) --input $< --output $@.zehn --name "nEdit-Legacy" --240x320-support true --uses-lcd-blit true
 	$(MAKE_PRG) $@.zehn $@
 	rm -f $@.zehn
+
+build/ime_probe.o: tools/ime_probe.c
+	mkdir -p build
+	$(GCC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+build/ime_probe_gate.o: tools/ime_probe.S
+	mkdir -p build
+	$(GCC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
+
+ime-probe.elf: $(IME_PROBE_OBJECTS)
+	$(LD) $(IME_PROBE_OBJECTS) -o $@ $(LDFLAGS)
+
+ime-probe.tns: ime-probe.elf
+	$(GENZEHN) --input $< --output $@.zehn --name "IME-Probe" --240x320-support true --uses-lcd-blit true
+	$(MAKE_PRG) $@.zehn $@
+	rm -f $@.zehn
+
+ime-probe: ime-probe.tns
 
 build/test_editor: tests/test_editor.c src/editor.c src/text_buffer.c src/encoding.c $(wildcard src/*.h encoding/*)
 	mkdir -p build
@@ -91,23 +114,36 @@ build/test_encoding: tests/test_encoding.c src/editor.c src/text_buffer.c src/en
 	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -D_FILE_OFFSET_BITS=64 -Wall -Wextra -Werror -Isrc \
 		tests/test_encoding.c src/editor.c src/text_buffer.c src/encoding.c -o $@
 
-build/test_settings: tests/test_settings.c tests/libndls.h src/settings.c src/text_buffer.c src/encoding.c $(wildcard src/*.h encoding/*) ../common/ui.h ../common/language.h
+build/test_settings: tests/test_settings.c tests/libndls.h src/settings.c src/text_buffer.c src/encoding.c $(wildcard src/*.h encoding/*) ../common/ui.h ../common/language.h ../common/config_path.c ../common/config_path.h ../common/browser.c ../common/browser.h
 	mkdir -p build
 	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -D_FILE_OFFSET_BITS=64 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
-		-Itests -I../common/tests -Isrc -I.. tests/test_settings.c src/settings.c src/text_buffer.c src/encoding.c \
+		-Itests -I../common/tests -Isrc -I.. tests/test_settings.c src/settings.c src/text_buffer.c src/encoding.c ../common/config_path.c ../common/browser.c \
 		-Wl,--gc-sections -o $@
 
-host-test: build/test_editor build/test_input build/test_app build/test_ui build/test_encoding build/test_settings
+build/test_browser: tests/test_browser.c tests/ui/libndls.h tests/libndls.h src/ui.c $(wildcard src/*.h) ../common/browser.c ../common/browser.h ../common/ui.h ../common/draw.h ../common/tests/ngc.h
+	mkdir -p build
+	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+		-Itests/ui -I../common/tests -Isrc -I.. tests/test_browser.c src/ui.c ../common/browser.c -Wl,--gc-sections -o $@
+
+build/test_browser_legacy: tests/test_browser.c tests/ui/libndls.h tests/ui/nspireio/nspireio.h tests/libndls.h src/ui_legacy.c $(wildcard src/*.h) ../common/browser.c ../common/browser.h ../common/ui.h ../common/draw.h ../common/tests/ngc.h
+	mkdir -p build
+	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -DTEST_LEGACY -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
+		-Itests/ui -I../common/tests -Isrc -I.. tests/test_browser.c src/ui_legacy.c ../common/browser.c -Wl,--gc-sections -o $@
+
+host-test: build/test_editor build/test_input build/test_app build/test_ui build/test_encoding build/test_settings build/test_browser build/test_browser_legacy
 	./build/test_editor
 	./build/test_input
 	./build/test_app
 	./build/test_ui
 	./build/test_encoding
 	./build/test_settings
+	./build/test_browser
+	./build/test_browser_legacy
 
 clean:
 	rm -f $(OBJECTS) $(OBJECTS:.o=.d) $(TARGET).elf $(TARGET).tns $(TARGET).tns.zehn
 	rm -f $(TARGET)-legacy.elf $(TARGET)-legacy.tns $(TARGET)-legacy.tns.zehn nedit-notices.zip
+	rm -f ime-probe.elf ime-probe.tns ime-probe.tns.zehn
 	rm -rf build
 
--include $(sort $(OBJECTS:.o=.d) $(LEGACY_OBJECTS:.o=.d))
+-include $(sort $(OBJECTS:.o=.d) $(LEGACY_OBJECTS:.o=.d) $(IME_PROBE_OBJECTS:.o=.d))

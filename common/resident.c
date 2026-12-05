@@ -409,9 +409,9 @@ int resident_event_read(struct s_ns_event *event) {
     }
 }
 
-void *resident_install(uint32_t id, const char *build, void *state, size_t size,
-                       ResidentTick tick, ResidentEvent event,
-                       bool *fresh, const char **error) {
+static void *resident_access(uint32_t id, const char *build, void *state, size_t size,
+                             ResidentTick tick, ResidentEvent event,
+                             bool *fresh, const char **error, bool install) {
     *fresh = false;
     *error = NULL;
     uint32_t marker = *(volatile uint32_t *)0x10000020u;
@@ -422,7 +422,7 @@ void *resident_install(uint32_t id, const char *build, void *state, size_t size,
         *error = "CX OS 4.5.5.79 / CX II OS 6.4.0.74 / Ndless r2022 required";
         return NULL;
     }
-    if (!id || !state || strlen(build) != 64) {
+    if (!id || (install && !state) || strlen(build) != 64) {
         *error = "Invalid resident image";
         return NULL;
     }
@@ -462,6 +462,7 @@ void *resident_install(uint32_t id, const char *build, void *state, size_t size,
             }
         }
     } else {
+        if (!install) return NULL;
         uint32_t original_time = *timer;
         if (!time_callback((const uint32_t *)original_time)) {
             *error = "OS time callback unsupported";
@@ -566,6 +567,7 @@ void *resident_install(uint32_t id, const char *build, void *state, size_t size,
             return slot->state;
         }
     }
+    if (!install) return NULL;
     if (!empty) {
         *error = "Resident slots full";
         return NULL;
@@ -581,6 +583,17 @@ void *resident_install(uint32_t id, const char *build, void *state, size_t size,
     resident_unlock(mask);
     *fresh = true;
     return state;
+}
+
+void *resident_install(uint32_t id, const char *build, void *state, size_t size,
+                       ResidentTick tick, ResidentEvent event,
+                       bool *fresh, const char **error) {
+    return resident_access(id, build, state, size, tick, event, fresh, error, true);
+}
+
+void *resident_find(uint32_t id, const char *build, size_t size, const char **error) {
+    bool fresh;
+    return resident_access(id, build, NULL, size, NULL, NULL, &fresh, error, false);
 }
 
 static ResidentExplore explorer_access(void) {

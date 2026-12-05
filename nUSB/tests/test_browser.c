@@ -91,21 +91,35 @@ int main(void) {
     CHECK(browser->page == (total - 1) / BROWSER_ROWS - 1 && browser->selected == 0);
 
     select_name(browser, "docs");
+    uint32_t parent_page = browser->page;
+    unsigned parent_selected = browser->selected;
     CHECK(browser_enter(browser) == FS_OK);
     CHECK(!strcmp(browser->path, "0:/docs") && browser->count == 1);
     CHECK(!strcmp(browser->entries[0].name, "nested.txt") && browser->entries[0].size == 3);
     CHECK(browser_enter(browser) == FS_OK && !strcmp(browser->path, "0:/docs"));
     CHECK(browser_parent(browser) == FS_OK && browser_is_root(browser));
+    CHECK(browser->page == parent_page && browser->selected == parent_selected);
     select_name(browser, "empty");
+    parent_page = browser->page;
+    parent_selected = browser->selected;
     CHECK(browser_enter(browser) == FS_OK && browser->count == 0);
     CHECK(browser_parent(browser) == FS_OK);
+    CHECK(browser->page == parent_page && browser->selected == parent_selected);
     select_name(browser, "资料");
+    parent_page = browser->page;
+    parent_selected = browser->selected;
     CHECK(browser_enter(browser) == FS_OK && !strcmp(browser->path, "0:/资料"));
     CHECK(!strcmp(browser->entries[0].name, "inside.txt"));
     CHECK(browser_parent(browser) == FS_OK);
+    CHECK(browser->page == parent_page && browser->selected == parent_selected);
     select_name(browser, "Long filename example.txt");
     CHECK(browser_enter(browser) == FS_OK && browser_is_root(browser));
     select_name(browser, "deep");
+    parent_page = browser->page;
+    parent_selected = browser->selected;
+    CHECK(browser_enter(browser) == FS_OK);
+    CHECK(browser_parent(browser) == FS_OK);
+    CHECK(browser->page == parent_page && browser->selected == parent_selected);
     CHECK(browser_enter(browser) == FS_OK);
     for (i = 0; i < 16; ++i) {
         CHECK(browser->count == 1 && browser->entries[0].is_directory);

@@ -4,6 +4,7 @@
 #include <stddef.h>
 #include <ctype.h>
 #include <errno.h>
+#include <limits.h>
 #include <libndls.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -336,12 +337,20 @@ bool ui_input_u16(const char *title, const char *label, const uint16_t *initial,
 
 bool ui_input_text(const char *title, const char *label, const char *initial,
                     char *output, size_t capacity) {
-    if (!capacity) return false;
-    size_t units = strlen(initial ? initial : "") + 1;
+    if (!capacity || capacity > INT_MAX) return false;
+    size_t units = strlen(initial ? initial : "");
+    if (units >= INT_MAX) return false;
+    ++units;
     if (units < capacity) units = capacity;
-    uint16_t text[units];
+    if (units > SIZE_MAX / sizeof(uint16_t)) return false;
+    uint16_t local[UI_LINE_UNITS];
+    uint16_t *text = units <= UI_LINE_UNITS ? local : malloc(units * sizeof(*text));
+    if (!text) return false;
     ui_utf8_to_u16(initial ? initial : "", text, (int)units);
-    if (!ui_input_u16(title, label, text, text, units)) return false;
+    if (!ui_input_u16(title, label, text, text, units)) {
+        if (text != local) free(text);
+        return false;
+    }
     size_t bytes = 0;
     for (unsigned pass = 0; pass < 2; ++pass) {
         size_t pos = 0;
@@ -351,6 +360,10 @@ bool ui_input_text(const char *title, const char *label, const char *initial,
                 value = 0x10000 + ((value - 0xd800) << 10) + text[++i] - 0xdc00;
             } else if (value >= 0xd800 && value <= 0xdfff) value = 0xfffd;
             unsigned count = value < 0x80 ? 1 : value < 0x800 ? 2 : value < 0x10000 ? 3 : 4;
+            if (!pass && count >= capacity - pos) {
+                if (text != local) free(text);
+                return false;
+            }
             if (pass) {
                 if (count == 1) output[pos] = (char)value;
                 else {
@@ -364,12 +377,10 @@ bool ui_input_text(const char *title, const char *label, const char *initial,
             }
             pos += count;
         }
-        if (!pass) {
-            if (pos >= capacity) return false;
-            bytes = pos;
-        }
+        if (!pass) bytes = pos;
     }
     output[bytes] = 0;
+    if (text != local) free(text);
     return true;
 }
 

@@ -2,6 +2,8 @@
 #include "text_buffer.h"
 #include "ime.h"
 #include "common/ui.h"
+#include "common/browser.h"
+#include "common/config_path.h"
 #include <libndls.h>
 #include <stdio.h>
 #include <string.h>
@@ -9,26 +11,26 @@
 #define L(en, zh) ui_text(en, zh, en)
 
 static char directory[NEDIT_PATH_MAX];
+static char path[NEDIT_PATH_MAX];
 static bool pinyin_first;
 
 const char *settings_directory(void) { return directory; }
 bool settings_pinyin_first(void) { return pinyin_first; }
 
-static bool settings_path(char path[NEDIT_PATH_MAX]) {
-    int length = snprintf(path, NEDIT_PATH_MAX, "%s/nedit-settings.tns", directory);
-    return length >= 0 && length < (int)NEDIT_PATH_MAX;
-}
 
 void settings_init(const char *program) {
-    char path[NEDIT_PATH_MAX], line[80];
+    char legacy[NEDIT_PATH_MAX], line[80];
     const char *slash = program ? strrchr(program, '/') : NULL;
     FILE *file;
     pinyin_first = false;
+    path[0] = '\0';
     if (slash && (size_t)(slash - program) < sizeof(directory)) {
         memcpy(directory, program, slash - program);
         directory[slash - program] = '\0';
     } else snprintf(directory, sizeof(directory), "%s", get_documents_dir());
-    if (!settings_path(path) || !(file = fopen(path, "rb"))) return;
+    if (!browser_join_path(legacy, sizeof(legacy), directory, "nedit-settings.tns") ||
+        !config_path(path, sizeof(path), get_documents_dir(), "nedit-settings.tns", legacy) ||
+        !(file = fopen(path, "rb"))) return;
     while (fgets(line, sizeof(line), file)) {
         line[strcspn(line, "\r\n")] = '\0';
         if (!strcmp(line, "ime_order=pinyin,english")) pinyin_first = true;
@@ -38,11 +40,10 @@ void settings_init(const char *program) {
 }
 
 bool settings_set_order(bool first) {
-    char path[NEDIT_PATH_MAX];
     const char *text = first ? "ime_order=pinyin,english\n" : "ime_order=english,pinyin\n";
     TextBuffer buffer;
     bool ok;
-    if (!settings_path(path)) return false;
+    if (!path[0]) return false;
     if (!text_buffer_open(&buffer, path) && !text_buffer_create(&buffer, path)) return false;
     ok = text_buffer_delete(&buffer, 0, text_buffer_size(&buffer)) &&
          text_buffer_insert_span(&buffer, 0, (const uint8_t *)text, strlen(text)) &&

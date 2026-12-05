@@ -1,15 +1,16 @@
 #include "engine.h"
+#include "system.h"
 
 #include <string.h>
 
-uintptr_t pinyin_argument(int argc, char **argv) {
-    static const char prefix[] = "--nedit-ime=";
+static uintptr_t argument(int argc, char **argv, const char *prefix) {
     const char *text;
     uintptr_t address = 0;
     size_t digits = 0;
+    size_t length = strlen(prefix);
     if (argc != 2 || !argv || !argv[1] ||
-        strncmp(argv[1], prefix, sizeof(prefix) - 1)) return 0;
-    text = argv[1] + sizeof(prefix) - 1;
+        strncmp(argv[1], prefix, length)) return 0;
+    text = argv[1] + length;
     while (*text) {
         unsigned digit;
         if (*text >= '0' && *text <= '9') digit = (unsigned)(*text - '0');
@@ -22,5 +23,13 @@ uintptr_t pinyin_argument(int argc, char **argv) {
     }
     if (!digits || !address || address % sizeof(uint32_t)) return 0;
     return address;
+}
+
+uintptr_t pinyin_argument(int argc, char **argv) {
+    return argument(argc, argv, "--nedit-ime=");
+}
+
+uintptr_t pinyin_system_argument(int argc, char **argv) {
+    return argument(argc, argv, "--nkits-system-ime=");
 }
 
