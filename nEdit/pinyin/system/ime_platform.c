@@ -5,44 +5,52 @@
 #include <libndls.h>
 #include <stddef.h>
 
-#define EVENT_ADDRESS 0x105152d4u
-#define ROLLBACK_ADDRESS 0x1058b08cu
-#define D2_VTABLE 0x10bb7874u
-#define ENTRY_VTABLE 0x10bd2d5cu
-#define ML_ENTRY_VTABLE 0x10bd2a40u
 #define JUMP 0xe51ff004u
+
+struct ImeNative {
+    uint32_t marker;
+    uintptr_t functions[3], event, rollback;
+    uintptr_t d2_vtable, entry_vtable, ml_entry_vtable;
+    uint32_t entry_event, ml_entry_event;
+};
+
+static const struct ImeNative platforms[] = {
+    {0x1042aee0u, {0x10030668u, 0x10031598u, 0x10066d38u},
+     0x105152d4u, 0x1058b08cu, 0x10bb7874u, 0x10bd2d5cu, 0x10bd2a40u,
+     0x1060b46cu, 0x106078e0u},
+    {0x10429ec0u, {0x10030558u, 0x10031488u, 0x100670f8u},
+     0x105142b4u, 0x1058a064u, 0x10b4ee1cu, 0x10b6a304u, 0x10b69fe8u,
+     0x1060a2ccu, 0x10606740u}
+};
 
 extern int resident_publish(volatile uint32_t *, uint32_t *, uint32_t, uint32_t);
 extern void ime_event_entry(void), ime_rollback_entry(void);
 
 static ImePlatform *native_state;
 
-static bool native_matches(void) {
-    static const struct {
-        uintptr_t address;
-        uint32_t words[4];
-    } fingerprints[] = {
-        {0x10030668u, {0xe92d4010u, 0xebffffb2u, 0xe3500000u, 0x18bd8010u}},
-        {0x10031598u, {0xe92d4010u, 0xebfffc31u, 0xe3500000u, 0x08bd8010u}},
-        {0x10066d38u, {0xe3510000u, 0x13500000u, 0xe92d4070u, 0xe1a05001u}}
+static bool native_matches(const struct ImeNative *native) {
+    static const uint32_t fingerprints[][4] = {
+        {0xe92d4010u, 0xebffffb2u, 0xe3500000u, 0x18bd8010u},
+        {0xe92d4010u, 0xebfffc31u, 0xe3500000u, 0x08bd8010u},
+        {0xe3510000u, 0x13500000u, 0xe92d4070u, 0xe1a05001u}
     };
     for (unsigned i = 0; i < sizeof(fingerprints) / sizeof(fingerprints[0]); ++i) {
-        const volatile uint32_t *p = (const volatile uint32_t *)fingerprints[i].address;
+        const volatile uint32_t *p = (const volatile uint32_t *)native->functions[i];
         for (unsigned j = 0; j < 4; ++j)
-            if (p[j] != fingerprints[i].words[j]) return false;
+            if (p[j] != fingerprints[i][j]) return false;
     }
-    const volatile uint32_t *event = (const volatile uint32_t *)EVENT_ADDRESS;
-    const volatile uint32_t *rollback = (const volatile uint32_t *)ROLLBACK_ADDRESS;
+    const volatile uint32_t *event = (const volatile uint32_t *)native->event;
+    const volatile uint32_t *rollback = (const volatile uint32_t *)native->rollback;
     return event[2] == 0xe1a05001u && event[3] == 0xebfff682u &&
         rollback[2] == 0xe1a04000u && rollback[3] == 0xe3530001u &&
-        *(const volatile uint32_t *)(D2_VTABLE + 4) == EVENT_ADDRESS &&
-        *(const volatile uint32_t *)(ENTRY_VTABLE + 4) == 0x1060b46cu &&
-        *(const volatile uint32_t *)(ML_ENTRY_VTABLE + 4) == 0x106078e0u;
+        *(const volatile uint32_t *)(native->d2_vtable + 4) == native->event &&
+        *(const volatile uint32_t *)(native->entry_vtable + 4) == native->entry_event &&
+        *(const volatile uint32_t *)(native->ml_entry_vtable + 4) == native->ml_entry_event;
 }
 
 static bool installed(const ImePlatform *p) {
-    const volatile uint32_t *event = (const volatile uint32_t *)EVENT_ADDRESS;
-    const volatile uint32_t *rollback = (const volatile uint32_t *)ROLLBACK_ADDRESS;
+    const volatile uint32_t *event = (const volatile uint32_t *)p->native->event;
+    const volatile uint32_t *rollback = (const volatile uint32_t *)p->native->rollback;
     return p->hooks == 3 && event[0] == JUMP && event[1] == p->event_entry &&
         rollback[0] == JUMP && rollback[1] == p->rollback_entry;
 }
@@ -57,13 +65,19 @@ bool ime_platform_open(ImePlatform *p, void *context,
     bool reopened = p->opened;
     /* Even a failed first attempt belongs to the retained image. */
     p->opened = true;
-    if (hwtype() != 1 || nl_hwsubtype() == 1 || !is_cx2 || nl_ndless_rev() < 2023 ||
-        *(const volatile uint32_t *)0x10000020u != 0x1042aee0u) {
+    const struct ImeNative *native = NULL;
+    if (hwtype() == 1 && nl_hwsubtype() != 1 && is_cx2 && nl_ndless_rev() >= 2023) {
+        uint32_t marker = *(const volatile uint32_t *)0x10000020u;
+        for (unsigned i = 0; i < sizeof(platforms) / sizeof(platforms[0]); ++i)
+            if (platforms[i].marker == marker) native = &platforms[i];
+    }
+    if (!native) {
         p->ready = false;
-        *error = "CX II CAS OS 6.4.0.74 / Ndless r2023 required";
+        *error = "CX II OS 6.4.0.74 / Ndless r2023 required";
         return false;
     }
-    if (!lost || !native_matches()) {
+    p->native = native;
+    if (!lost || !native_matches(native)) {
         p->ready = false;
         *error = "Native text input unsupported";
         return false;
@@ -78,8 +92,8 @@ bool ime_platform_open(ImePlatform *p, void *context,
         native_state = p;
         return true;
     }
-    volatile uint32_t *event = (volatile uint32_t *)EVENT_ADDRESS;
-    volatile uint32_t *rollback = (volatile uint32_t *)ROLLBACK_ADDRESS;
+    volatile uint32_t *event = (volatile uint32_t *)native->event;
+    volatile uint32_t *rollback = (volatile uint32_t *)native->rollback;
     unsigned mask = resident_lock();
     if (event[0] != 0xe92d40f8u || event[1] != 0xe1a04000u ||
         rollback[0] != 0xe92d4010u || rollback[1] != 0xe5903110u) {
@@ -89,17 +103,17 @@ bool ime_platform_open(ImePlatform *p, void *context,
     }
     p->context = context;
     p->lost = lost;
-    p->get_root = (void *)0x10030668u;
-    p->get_focus = (void *)0x10031598u;
-    p->dispatch = (void *)0x10066d38u;
+    p->get_root = (void *)native->functions[0];
+    p->get_focus = (void *)native->functions[1];
+    p->dispatch = (void *)native->functions[2];
     p->event_trampoline[0] = event[0];
     p->event_trampoline[1] = event[1];
     p->event_trampoline[2] = JUMP;
-    p->event_trampoline[3] = EVENT_ADDRESS + 8;
+    p->event_trampoline[3] = native->event + 8;
     p->rollback_trampoline[0] = rollback[0];
     p->rollback_trampoline[1] = rollback[1];
     p->rollback_trampoline[2] = JUMP;
-    p->rollback_trampoline[3] = ROLLBACK_ADDRESS + 8;
+    p->rollback_trampoline[3] = native->rollback + 8;
     p->handle_event = (void *)p->event_trampoline;
     p->rollback = (void *)p->rollback_trampoline;
     p->event_entry = (uint32_t)ime_event_entry;
@@ -127,10 +141,10 @@ bool ime_platform_target(ImePlatform *p, ImeTarget *target) {
     if (!root || !focus) return false;
     void *editor;
     uint32_t vtable = *(const uint32_t *)focus;
-    if (vtable == D2_VTABLE) editor = focus;
-    else if (vtable == ENTRY_VTABLE || vtable == ML_ENTRY_VTABLE) {
+    if (vtable == p->native->d2_vtable) editor = focus;
+    else if (vtable == p->native->entry_vtable || vtable == p->native->ml_entry_vtable) {
         editor = *(void **)((char *)focus + 0xd8);
-        if (!editor || *(const uint32_t *)editor != D2_VTABLE) return false;
+        if (!editor || *(const uint32_t *)editor != p->native->d2_vtable) return false;
     } else return false;
     const int *options = *(const int **)((char *)editor + 0x64);
     if (!options || *options != 0 || p->epoch != epoch) return false;

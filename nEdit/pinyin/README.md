@@ -4,7 +4,7 @@
 
 打开文档后按 **Flag** 切换 English / Pinyin。主页或编辑菜单的 **Settings → Input method order** 设置顺序；打开文件时使用顺序中第一个已安装的输入法。顺序保存在 `/documents/ndless/nkits/nedit-settings.tns`，旧的同目录设置会自动迁移；目标已有设置时优先使用目标。
 
-在 **nConfig → 系统拼音** 启用后，退出管理器即可在支持的系统原生输入框输入。按 **Flag** 切换中英文；英文模式短暂显示 **英**。候选框显示拼音及候选，查无结果时显示 **无候选字**。系统输入适配 CX II CAS OS 6.4.0.74 / Ndless r2023；nEdit 继续使用自己的编辑和输入界面。开关由 nConfig 保存；将 nConfig 部署到 `ndless/startup` 可恢复系统输入，共用模块仍放在文档根目录。
+在 **nConfig → 系统拼音** 启用后，退出管理器即可在支持的系统原生输入框输入。按 **Flag** 切换中英文；英文模式短暂显示 **英**。候选框显示拼音及候选，查无结果时显示 **无候选字**。系统输入适配 CX II / CX II CAS OS 6.4.0.74 / Ndless r2023；nEdit 继续使用自己的编辑和输入界面。开关由 nConfig 保存；将 nConfig 部署到 `ndless/startup` 可恢复系统输入，共用模块仍放在文档根目录。
 
 ## 输入
 

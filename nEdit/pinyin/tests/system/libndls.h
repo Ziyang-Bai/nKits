@@ -21,4 +21,9 @@ enum {
 };
 const char *get_documents_dir(void);
 
+unsigned hwtype(void);
+unsigned int nl_hwsubtype(void);
+unsigned int nl_ndless_rev(void);
+#define is_cx2 (nl_hwsubtype() == 2)
+
 #endif

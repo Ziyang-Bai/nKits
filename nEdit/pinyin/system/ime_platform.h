@@ -4,6 +4,8 @@
 #include <stdbool.h>
 #include <stdint.h>
 
+struct ImeNative;
+
 typedef struct {
     void *root, *focus, *editor;
     unsigned epoch;
@@ -23,6 +25,7 @@ typedef struct {
     unsigned epoch;
     bool opened, ready;
     unsigned hooks;
+    const struct ImeNative *native;
     void *(*get_root)(void);
     void *(*get_focus)(void);
     int (*dispatch)(void *, void *);

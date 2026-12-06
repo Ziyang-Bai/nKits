@@ -106,10 +106,17 @@ build/test_system_ui: tests/test_system_ui.c system/ime_ui.c system/ime_ui.h \
 	$(HOST_CC) $(HOST_FLAGS) -Itests/system -I../../common/tests/canvas \
 		tests/test_system_ui.c system/ime_ui.c ../../common/draw.c -Wl,--gc-sections -o $@
 
-host-test: build/test_pinyin build/test_system build/test_system_ui
+build/test_platform: tests/test_platform.c system/ime_platform.c system/ime_platform.h \
+		../../common/resident.h tests/system/libndls.h Makefile
+	mkdir -p build
+	$(HOST_CC) $(HOST_FLAGS) -Itests/system -D_DEFAULT_SOURCE -no-pie \
+		-Wno-pointer-to-int-cast tests/test_platform.c system/ime_platform.c -Wl,--gc-sections -o $@
+
+host-test: build/test_pinyin build/test_system build/test_system_ui build/test_platform
 	./build/test_pinyin
 	./build/test_system
 	./build/test_system_ui
+	./build/test_platform
 
 clean:
 	rm -rf build
