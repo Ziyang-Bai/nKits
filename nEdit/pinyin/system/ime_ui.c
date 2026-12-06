@@ -3,9 +3,9 @@
 
 #include <string.h>
 
-#define COMPOSITION_Y 126
-#define CANDIDATE_Y 156
-#define CANDIDATE_HEIGHT 16
+#define COMPOSITION_Y (UI_HEIGHT - 40)
+#define CANDIDATE_Y (COMPOSITION_Y + 20)
+#define CANDIDATE_HEIGHT 20
 #define COMPOSITION_START (COMPOSITION_Y * UI_WIDTH)
 #define COMPOSITION_PIXELS ((UI_HEIGHT - COMPOSITION_Y) * UI_WIDTH)
 
@@ -110,18 +110,19 @@ static void draw(ImeUi *ui, const ImeView *view) {
                        (view->total % NEDIT_IME_CANDIDATES != 0);
         ui->format(label, sizeof(label), "%lu/%lu",
                    (unsigned long)(view->total ? view->page + 1 : 0), (unsigned long)pages);
-        text(ui, view->preedit, 6, COMPOSITION_Y + 2, 222, 26, theme->accent);
-        text(ui, label, 234, COMPOSITION_Y + 2, 80, 26, theme->muted);
+        text(ui, view->preedit, 6, COMPOSITION_Y + 2, 222, 16, theme->accent);
+        text(ui, label, 234, COMPOSITION_Y + 2, 80, 16, theme->muted);
         for (unsigned i = 0; i < view->count; ++i) {
-            int y = CANDIDATE_Y + (int)i * CANDIDATE_HEIGHT;
+            int x = i * UI_WIDTH / view->count;
+            int width = (i + 1) * UI_WIDTH / view->count - x;
             bool selected = i == view->selected;
-            ui->clip(gc, 0, y, UI_WIDTH, CANDIDATE_HEIGHT, GC_CRO_SET);
+            ui->clip(gc, x, CANDIDATE_Y, width, CANDIDATE_HEIGHT, GC_CRO_SET);
             color(ui, selected ? theme->highlight_bg : theme->bg);
-            ui->fill(gc, 0, y, UI_WIDTH, CANDIDATE_HEIGHT);
+            ui->fill(gc, x, CANDIDATE_Y, width, CANDIDATE_HEIGHT);
             char number[] = {(char)('1' + i), '\0'};
-            text(ui, number, 6, y, 16, CANDIDATE_HEIGHT, theme->muted);
-            text(ui, view->candidates[i], 26, y, UI_WIDTH - 32, CANDIDATE_HEIGHT,
-                 selected ? theme->highlight_fg : theme->fg);
+            text(ui, number, x + 4, CANDIDATE_Y, 12, CANDIDATE_HEIGHT, theme->muted);
+            text(ui, view->candidates[i], x + 18, CANDIDATE_Y, width - 22,
+                 CANDIDATE_HEIGHT, selected ? theme->highlight_fg : theme->fg);
         }
         if (view->preedit[0] && !view->count)
             text(ui, "无候选字", 6, CANDIDATE_Y, UI_WIDTH - 12, CANDIDATE_HEIGHT,

@@ -17,7 +17,7 @@
 static uint16_t frame[PIXELS], cache[PIXELS], expected[PIXELS];
 static uint16_t strings[16][UI_LINE_UNITS], ink;
 static unsigned string_count;
-static int string_x[16], string_width[16];
+static int string_x[16], string_y[16], string_width[16];
 static unsigned begin_count, finish_count, port_count;
 static void *active_port;
 static int clip_x, clip_y, clip_width, clip_height;
@@ -88,6 +88,7 @@ static void text(Gc gc, char *value, int x, int y, gui_gc_StringMode mode) {
     CHECK(x == clip_x && y == clip_y + clip_height / 2);
     CHECK(string_count < sizeof(strings) / sizeof(*strings));
     string_x[string_count] = clip_x;
+    string_y[string_count] = clip_y;
     string_width[string_count] = clip_width;
     const uint16_t *line = (const uint16_t *)value;
     unsigned i = 0;
@@ -201,8 +202,37 @@ int main(void) {
     ime_ui_draw(&ui, &view);
     CHECK(!rendered("中") && rendered("nihao") && rendered("你好") && rendered("1/1"));
     CHECK(rendered("1") && rendered("2") && rendered("3") && !rendered("4"));
-    CHECK(string_x[0] == 6 && string_width[0] == 222);
-    CHECK(ui.x == 0 && ui.y == 126 && ui.width == UI_WIDTH && ui.height == UI_HEIGHT - 126);
+    CHECK(ui.x == 0 && ui.width == UI_WIDTH);
+    CHECK(ui.y >= UI_HEIGHT - 40 && ui.height <= 40);
+    for (unsigned i = 0; i < view.count; ++i) {
+        unsigned word = 3 + 2 * i;
+        CHECK(string_y[word] == string_y[3] && string_y[word] > string_y[0]);
+        CHECK(string_width[word] > 0);
+        if (i) CHECK(string_x[word] > string_x[word - 2] + string_width[word - 2]);
+    }
+    underlay(&ui);
+
+    ImeView full = {"shi", {"是", "时", "事", "市", "十"}, 5, 4, 1, 11};
+    string_count = 0;
+    ime_ui_draw(&ui, &full);
+    CHECK(rendered("2/3") && rendered("5") && rendered("十"));
+    CHECK(ui.height <= 40 && string_count == 12);
+    for (unsigned i = 0; i < full.count; ++i) {
+        unsigned word = 3 + 2 * i;
+        CHECK(rendered(full.candidates[i]));
+        CHECK(string_y[word] == string_y[3]);
+        CHECK(string_width[word] > 0);
+        CHECK(string_x[word] + string_width[word] <= UI_WIDTH);
+        if (i) CHECK(string_x[word] > string_x[word - 2] + string_width[word - 2]);
+    }
+    CHECK(cache[string_y[3] * UI_WIDTH + 1] !=
+          cache[string_y[11] * UI_WIDTH + UI_WIDTH - 1]);
+    underlay(&ui);
+
+    ImeView phrase = {"zhonghuarenmingongheguo", {"中华人民共和国"}, 1, 0, 0, 1};
+    string_count = 0;
+    ime_ui_draw(&ui, &phrase);
+    CHECK(rendered(phrase.candidates[0]) && string_width[3] >= UI_WIDTH - 24);
     underlay(&ui);
 
     ImeView empty = {"zzzz", {0}, 0, 0, 0, 0};
