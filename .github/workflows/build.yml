@@ -46,7 +46,7 @@ jobs:
       - name: Package nSee notices
         run: |
           cd nSee
-          zip nsee-notices.zip LICENSE README.md third_party/libjpeg/README third_party/libpng/png.h
+          zip nsee-notices.zip LICENSE third_party/libjpeg/README third_party/libpng/png.h
 
       - name: Package nEdit data notices
         run: |
@@ -57,8 +57,8 @@ jobs:
           with ZipFile(root / "nedit-notices.zip", "w", ZIP_DEFLATED) as archive:
               for folder in ("encoding", "pinyin"):
                   for path in sorted((root / folder).rglob("*")):
-                      if path.is_file() and (path.suffix == ".md" or
-                          path.name.lower().startswith(("license", "copying", "notice"))):
+                      if path.is_file() and path.name.lower().startswith(
+                          ("license", "copying", "notice")):
                           archive.write(path, path.relative_to(root))
           PY
 
