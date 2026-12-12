@@ -48,11 +48,14 @@ build/test_error: common/tests/test_error.c common/error.c common/error.h common
 	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -Icommon \
 		common/tests/test_error.c common/error.c -o $@
 
-build/test_canvas: common/tests/test_canvas.c common/tests/canvas/ui.c common/tests/canvas/ngc.h common/tests/canvas/libndls.h common/ui.c common/ui.h common/draw.c common/draw.h common/language.h common/resident.h ThemeEditor/src/ui.c ThemeEditor/src/ui.h version.h
+build/test_input build/test_canvas: common/repeat.h
+build/test_canvas: common/tests/canvas/keys.h
+build/test_canvas: nUSB/src/trash.h nUSB/src/input.h nUSB/src/browser.h nUSB/src/fileops.h nEdit/src/ime_ui.h nEdit/src/ime.h nEdit/src/input.h
+build/test_canvas: common/tests/test_canvas.c common/tests/canvas/ui.c common/tests/canvas/ngc.h common/tests/canvas/libndls.h common/ui.c common/ui.h common/information.h common/draw.c common/draw.h common/language.h common/resident.h ThemeEditor/src/ui.c ThemeEditor/src/ui.h nUSB/src/ui.c nUSB/src/ui.h nUSB/src/app.h nUSB/src/language.c nUSB/src/language.h nUSB/src/text.c nUSB/src/text.h version.h
 	mkdir -p build
 	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
 		-Icommon/tests/canvas -I. -Icommon common/tests/test_canvas.c common/tests/canvas/ui.c \
-		ThemeEditor/src/ui.c common/draw.c -Wl,--gc-sections -o $@
+		ThemeEditor/src/ui.c nUSB/src/ui.c nUSB/src/language.c nUSB/src/text.c common/draw.c -Wl,--gc-sections -o $@
 
 build/test_input: common/tests/test_input.c common/tests/canvas/ui.c common/tests/canvas/ngc.h common/tests/canvas/libndls.h common/ui.c common/ui.h common/information.h common/draw.c common/draw.h common/language.h version.h
 	mkdir -p build

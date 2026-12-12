@@ -217,6 +217,202 @@ static void test_conflicts(void) {
     CHECK(fileops_status(job)->copied == 40); fileops_destroy(job);
     erase(&source); erase(&target); erase(&alternate);
 }
+static FileJob *overwrite(FileOperation op, const StorageLocation *source, const StorageLocation *target) {
+    FileJob *job = begin(op, source, target);
+    until(job, FILE_CONFLICT);
+    CHECK(fileops_status(job)->can_overwrite && !fileops_status(job)->can_resume);
+    CHECK(fileops_decide(job, FILE_OVERWRITE, NULL) == FS_OK);
+    return job;
+}
+static StorageLocation backup(FileJob *job) {
+    const FileJobStatus *status = fileops_status(job);
+    while (!status->backup_path[0]) {
+        CHECK(status->phase != FILE_RESULT && status->phase != FILE_CONFLICT);
+        fileops_step(job);
+    }
+    return location(status->destination.kind, status->backup_path);
+}
+static void test_overwrite(void) {
+    StorageLocation source = location(STORAGE_USB, "0:/replacement");
+    StorageLocation target = location(STORAGE_INTERNAL, "/documents/replace");
+    StorageLocation other = location(STORAGE_INTERNAL, "/documents/other");
+    StorageLocation old;
+    FileJob *job;
+    create(&source, 32769); create(&target, 17);
+    job = overwrite(FILE_MOVE, &source, &target);
+    old = backup(job);
+    contents(&old, 17); CHECK(!exists(&target));
+    fileops_cancel(job); until(job, FILE_RESULT);
+    CHECK(fileops_status(job)->result == FS_CANCELLED && !fileops_status(job)->backup_path[0]);
+    CHECK(!exists(&old)); contents(&target, 17); contents(&source, 32769);
+    fileops_destroy(job);
+
+    job = overwrite(FILE_MOVE, &source, &target);
+    until(job, FILE_RESULT);
+    CHECK(fileops_status(job)->result == FS_OK && fileops_status(job)->deleted == 1);
+    CHECK(!exists(&old) && !exists(&source)); contents(&target, 32769);
+    fileops_destroy(job);
+
+    create(&other, 9);
+    job = overwrite(FILE_RENAME, &target, &other);
+    until(job, FILE_RESULT);
+    CHECK(fileops_status(job)->result == FS_OK && !fileops_status(job)->backup_path[0]);
+    CHECK(!exists(&target)); contents(&other, 32769);
+    fileops_destroy(job);
+
+    create(&source, 123);
+    job = overwrite(FILE_COPY, &other, &source);
+    until(job, FILE_RESULT);
+    CHECK(fileops_status(job)->result == FS_OK);
+    contents(&other, 32769); contents(&source, 32769);
+    fileops_destroy(job);
+    erase(&source); erase(&other);
+}
+static void test_backup_recovery(void) {
+    StorageLocation source = location(STORAGE_USB, "0:/recover");
+    StorageLocation target = location(STORAGE_INTERNAL, "/documents/recover");
+    StorageLocation old, temporary;
+    FileJob *job;
+    char path[512];
+    int fd;
+    create(&source, 500); create(&target, 123);
+    job = overwrite(FILE_MOVE, &source, &target);
+    old = backup(job);
+    temporary = location(STORAGE_INTERNAL, fileops_status(job)->temporary_path);
+    /* Another writer occupies the publication name. Rollback must not replace it. */
+    CHECK(snprintf(path, sizeof(path), "%s/recover", documents) < (int)sizeof(path));
+    fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    CHECK(fd >= 0 && close(fd) == 0);
+    until(job, FILE_RESULT);
+    CHECK(fileops_status(job)->result == FS_EXISTS && !fileops_status(job)->deleted);
+    CHECK(!strcmp(fileops_status(job)->backup_path, old.path));
+    contents(&target, 0); contents(&old, 123); contents(&source, 500); contents(&temporary, 500);
+    fileops_destroy(job); erase(&target);
+
+    job = begin(FILE_MOVE, &source, &target); until(job, FILE_CONFLICT);
+    CHECK(fileops_status(job)->can_restore && !fileops_status(job)->can_overwrite);
+    CHECK(fileops_decide(job, FILE_RESTORE_BACKUP, NULL) == FS_OK); until(job, FILE_RESULT);
+    CHECK(fileops_status(job)->result == FS_OK && fileops_status(job)->skipped == 1);
+    CHECK(!exists(&old)); contents(&target, 123); contents(&source, 500);
+    fileops_destroy(job);
+
+    job = overwrite(FILE_MOVE, &source, &target); until(job, FILE_CONFLICT);
+    CHECK(fileops_status(job)->can_resume && fileops_status(job)->resume_bytes == 500);
+    CHECK(fileops_decide(job, FILE_RESUME, NULL) == FS_OK); until(job, FILE_RESULT);
+    CHECK(fileops_status(job)->result == FS_OK && fileops_status(job)->bytes_done == 500);
+    CHECK(!exists(&temporary) && !exists(&source)); contents(&target, 500);
+    fileops_destroy(job); erase(&target);
+}
+static void corrupt(const StorageLocation *path) {
+    StorageFile *file;
+    uint32_t actual;
+    CHECK(storage_open(path, FS_OPEN_WRITE, &file) == FS_OK);
+    CHECK(storage_write(file, "!", 1, &actual) == FS_OK && actual == 1);
+    CHECK(storage_close(file) == FS_OK);
+}
+static void test_resume(void) {
+    StorageLocation source = location(STORAGE_INTERNAL, "/documents/resume");
+    StorageLocation target = location(STORAGE_USB, "0:/resume");
+    StorageLocation partial;
+    const unsigned size = STORAGE_COPY_CHUNK * 3 + 1;
+    FileJob *job;
+    create(&source, size);
+    job = begin(FILE_MOVE, &source, &target);
+    while (!fileops_status(job)->bytes_done) {
+        CHECK(fileops_status(job)->phase != FILE_RESULT); fileops_step(job);
+    }
+    partial = location(STORAGE_USB, fileops_status(job)->temporary_path);
+    image_disk_detach(&disk); fileops_fail(job, FS_NO_DEVICE);
+    until(job, FILE_RESULT); CHECK(fileops_status(job)->result == FS_NO_DEVICE);
+    fileops_destroy(job); contents(&source, size);
+    fs_unmount(); disk.connected = true; CHECK(fs_mount(&disk.device) == FS_OK);
+    CHECK(!exists(&target)); contents(&partial, STORAGE_COPY_CHUNK);
+
+    job = begin(FILE_MOVE, &source, &target); until(job, FILE_CONFLICT);
+    CHECK(fileops_status(job)->can_resume && fileops_status(job)->resume_bytes == STORAGE_COPY_CHUNK);
+    CHECK(fileops_decide(job, FILE_CANCEL, NULL) == FS_OK); until(job, FILE_RESULT);
+    CHECK(fileops_status(job)->result == FS_CANCELLED);
+    fileops_destroy(job); contents(&partial, STORAGE_COPY_CHUNK);
+
+    corrupt(&source);
+    job = begin(FILE_MOVE, &source, &target); until(job, FILE_CONFLICT);
+    CHECK(fileops_decide(job, FILE_RESUME, NULL) == FS_OK); until(job, FILE_RESULT);
+    CHECK(fileops_status(job)->result == FS_IO_ERROR && !fileops_status(job)->bytes_done);
+    CHECK(exists(&source) && !exists(&target)); contents(&partial, STORAGE_COPY_CHUNK);
+    fileops_destroy(job); erase(&source); create(&source, size);
+
+    job = begin(FILE_MOVE, &source, &target); until(job, FILE_CONFLICT);
+    CHECK(fileops_decide(job, FILE_RESUME, NULL) == FS_OK);
+    until(job, FILE_RESULT);
+    CHECK(fileops_status(job)->result == FS_OK && fileops_status(job)->bytes_done == size);
+    CHECK(!exists(&source) && !exists(&partial)); contents(&target, size);
+    fileops_destroy(job); erase(&target);
+}
+static void test_readback(void) {
+    StorageLocation source = location(STORAGE_USB, "0:/readback");
+    StorageLocation target = location(STORAGE_INTERNAL, "/documents/readback");
+    StorageLocation temporary;
+    FileJob *job;
+    const unsigned size = 2 * STORAGE_COPY_CHUNK;
+    create(&source, size); create(&target, 7);
+    job = overwrite(FILE_MOVE, &source, &target);
+    until(job, FILE_FINISHING);
+    temporary = location(STORAGE_INTERNAL, fileops_status(job)->temporary_path);
+    corrupt(&temporary);
+    until(job, FILE_RESULT);
+    CHECK(fileops_status(job)->result == FS_IO_ERROR && !fileops_status(job)->copied);
+    CHECK(!fileops_status(job)->deleted && !strcmp(fileops_status(job)->failure_path, temporary.path));
+    contents(&target, 7); contents(&source, size);
+    fileops_destroy(job);
+
+    job = overwrite(FILE_MOVE, &source, &target); until(job, FILE_CONFLICT);
+    CHECK(fileops_decide(job, FILE_RESUME, NULL) == FS_OK); until(job, FILE_RESULT);
+    CHECK(fileops_status(job)->result == FS_IO_ERROR && !fileops_status(job)->bytes_done);
+    CHECK(exists(&temporary)); contents(&target, 7); contents(&source, size);
+    fileops_destroy(job); erase(&temporary);
+
+    job = overwrite(FILE_MOVE, &source, &target); until(job, FILE_REMOVING_SOURCE);
+    corrupt(&target); until(job, FILE_RESULT);
+    CHECK(fileops_status(job)->result == FS_IO_ERROR && !fileops_status(job)->deleted);
+    contents(&source, size);
+    fileops_destroy(job); erase(&target); erase(&source);
+}
+static void test_merge(void) {
+    StorageLocation source = location(STORAGE_USB, "0:/merge");
+    StorageLocation target = location(STORAGE_INTERNAL, "/documents/merge");
+    StorageLocation child;
+    FileJob *job;
+    CHECK(storage_mkdir(&source) == FS_OK && storage_mkdir(&target) == FS_OK);
+    CHECK(storage_join(&child, &source, "a") == FS_OK); create(&child, 27);
+    CHECK(storage_join(&child, &target, "a") == FS_OK); create(&child, 5);
+    job = begin(FILE_MOVE, &source, &target); until(job, FILE_CONFLICT);
+    CHECK(!fileops_status(job)->can_overwrite && fileops_status(job)->can_resume);
+    CHECK(fileops_decide(job, FILE_OVERWRITE, NULL) == FS_INVALID_ARGUMENT);
+    CHECK(fileops_decide(job, FILE_RESUME, NULL) == FS_OK); until(job, FILE_CONFLICT);
+    CHECK(fileops_decide(job, FILE_RENAME_ITEM, "b") == FS_OK); until(job, FILE_RESULT);
+    CHECK(fileops_status(job)->result == FS_OK && !exists(&source));
+    contents(&child, 5);
+    CHECK(storage_join(&child, &target, "b") == FS_OK); contents(&child, 27);
+    fileops_destroy(job); erase(&target);
+}
+static void test_capacity(void) {
+    StorageLocation source = location(STORAGE_INTERNAL, "/documents/no-space");
+    StorageLocation target = location(STORAGE_USB, "0:/no-space");
+    StorageLocation root = location(STORAGE_USB, "0:/");
+    FileJobStatus status;
+    char path[512];
+    uint64_t total, available, writes;
+    int fd;
+    CHECK(storage_space(&root, &total, &available) == FS_OK && available < INT32_MAX);
+    CHECK(snprintf(path, sizeof(path), "%s/no-space", documents) < (int)sizeof(path));
+    fd = open(path, O_CREAT | O_EXCL | O_WRONLY, 0600);
+    CHECK(fd >= 0 && !ftruncate(fd, (off_t)available + 1) && !close(fd));
+    writes = disk.writes;
+    status = run(FILE_MOVE, &source, &target);
+    CHECK(status.result == FS_NO_SPACE && !status.copied && !status.deleted);
+    CHECK(disk.writes == writes && !exists(&target) && exists(&source));
+    erase(&source);
+}
 static void test_cancel(void) {
     StorageLocation source = location(STORAGE_USB, "0:/job-cancel");
     StorageLocation target = location(STORAGE_INTERNAL, "/documents/job-cancel");
@@ -441,6 +637,7 @@ int main(int argc, char **argv) {
     mount_image();
     test_paths(); test_sizes(); test_tree(); test_conflicts(); test_cancel();
     test_preflight(); test_rename_and_delete(); test_metadata_and_temps();
+    test_capacity(); test_overwrite(); test_backup_recovery(); test_resume(); test_readback(); test_merge();
     test_sync_failure(); test_faults(); test_setup_failures(); test_restore_failures();
     unmount_image();
     CHECK(rmdir(documents) == 0);

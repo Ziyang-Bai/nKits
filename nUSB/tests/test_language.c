@@ -1,5 +1,6 @@
 #define _POSIX_C_SOURCE 200809L
 #include "language.h"
+#include "common/language.h"
 
 #include <stdio.h>
 #include <stdlib.h>
@@ -12,6 +13,8 @@
         exit(1); \
     } \
 } while (0)
+static UiLanguage os_language = UI_ENGLISH;
+UiLanguage ui_language_init(void) { return os_language; }
 
 static void preference(const char *path, const void *value, size_t length) {
     FILE *file = fopen(path, "wb");
@@ -124,6 +127,24 @@ int main(void) {
     CHECK(unlink(path) == 0);
     language_init(path);
     CHECK(language_current() == LANGUAGE_ENGLISH);
+    os_language = UI_FRENCH;
+    language_init(path);
+    CHECK(language_current() == LANGUAGE_FRENCH);
+    CHECK(!strcmp(language_text("Exit"), "Quitter"));
+    CHECK(language_select(LANGUAGE_CHINESE));
+    language_init(path);
+    CHECK(language_current() == LANGUAGE_CHINESE);
+    CHECK(!strcmp(language_text("Exit"), "退出"));
+    CHECK(!strcmp(language_text("Eject USB"), "安全弹出 U 盘"));
+    CHECK(!strcmp(language_text("Move to trash"), "移入回收站"));
+    CHECK(!strcmp(language_text("Resume"), "续传"));
+    for (unsigned row = 0; row < LANGUAGE_HELP_COUNT; ++row)
+        for (unsigned lang = 0; lang < LANGUAGE_COUNT; ++lang)
+            CHECK(language_help[row][lang] && strchr(language_help[row][lang], '\t'));
+    CHECK(unlink(path) == 0);
+    os_language = UI_CHINESE;
+    language_init(NULL);
+    CHECK(language_current() == LANGUAGE_CHINESE);
     CHECK(rmdir(directory) == 0);
     puts("language tests passed");
     return 0;

@@ -1,4 +1,5 @@
 #include "fs.h"
+#include "storage.h"
 #include "image_disk.h"
 #include "ff.h"
 #include "diskio.h"
@@ -7,6 +8,8 @@
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/statvfs.h>
+#include <unistd.h>
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
@@ -669,31 +672,74 @@ static void test_write_generation(void) {
     }
 }
 
+static void test_space(void) {
+    StorageLocation location;
+    struct statvfs st;
+    uint64_t total, available;
+    CHECK(storage_location(&location, STORAGE_INTERNAL, "/documents/new/file") == FS_OK);
+    CHECK(setenv("NUSB_TEST_DOCUMENTS", fixtures, 1) == 0);
+    CHECK(statvfs(fixtures, &st) == 0);
+    CHECK(storage_space(&location, &total, &available) == FS_OK);
+    CHECK(total == (uint64_t)st.f_blocks * st.f_frsize);
+    CHECK(available <= total && available % st.f_frsize == 0);
+    CHECK(unsetenv("NUSB_TEST_DOCUMENTS") == 0);
+    CHECK(storage_space(&location, &total, &available) == FS_INVALID_ARGUMENT);
+
+    CHECK(storage_location(&location, STORAGE_USB, "0:/new/file") == FS_OK);
+    copy_image("fat32-sfd.img", 512);
+    fs_unmount();
+    /* Valid FSInfo signatures but a stale count claiming the volume is full. */
+    CHECK(fseek(disk.file, 512 + 488, SEEK_SET) == 0);
+    CHECK(fwrite("\0\0\0\0", 1, 4, disk.file) == 4);
+    CHECK(fs_mount(&disk.device) == FS_OK);
+    disk.failure = MSC_CANCELLED;
+    disk.fail_at = disk.reads + 2;
+    CHECK(storage_space(&location, &total, &available) == FS_CANCELLED);
+    disk.fail_at = 0;
+    CHECK(storage_space(&location, &total, &available) == FS_OK);
+    CHECK(total == (131072 - 32 - 2 * 1024) * 512);
+    CHECK(available > 0 && available < total && !disk.writes);
+    image_disk_detach(&disk);
+    CHECK(storage_space(&location, &total, &available) == FS_NO_DEVICE);
+    close_image();
+
+    open_image("exfat-mbr-4096.img", 4096);
+    CHECK(fs_mount(&disk.device) == FS_OK);
+    CHECK(storage_space(&location, &total, &available) == FS_OK);
+    CHECK(total == (131072 - 24 - 128) * 4096);
+    CHECK(available > 0 && available < total && available % 4096 == 0);
+    close_image();
+}
+
 static void test_disk_full(const char *name) {
     static unsigned char buf[65536];
     FsFile *file;
     FsResult result;
     uint32_t count;
-    uint64_t total = 0;
+    uint64_t total = 0, capacity, available;
     copy_image(name, 512);
     CHECK(fs_open("0:/full.bin", FS_OPEN_WRITE | FS_OPEN_CREATE, &file) == FS_OK);
+    CHECK(fs_space(&capacity, &available) == FS_OK);
     do {
         result = fs_write(file, buf, sizeof(buf), &count);
         total += count;
         CHECK(total <= disk.device.sector_count * disk.device.sector_size);
     } while (result == FS_OK);
     CHECK(result == FS_NO_SPACE && count < sizeof(buf) && total > 0);
+    CHECK(total == available);
     CHECK(fs_size(file) == total);
     CHECK(fs_close(file) == FS_OK);
     fs_unmount();
     CHECK(fs_mount(&disk.device) == FS_OK);
     CHECK(fs_stat("0:/full.bin", &entry) == FS_OK && entry.size == total);
+    CHECK(fs_space(&capacity, &available) == FS_OK && available == 0);
     CHECK(fs_open("0:/full.bin", FS_OPEN_WRITE, &file) == FS_OK);
     CHECK(fs_truncate(file, total + 1) == FS_NO_SPACE);
     CHECK(fs_tell(file) == 0 && fs_size(file) == total);
     CHECK(fs_truncate(file, 0) == FS_OK);
     CHECK(fs_write(file, "space", 5, &count) == FS_OK && count == 5);
     CHECK(fs_close(file) == FS_OK);
+    CHECK(fs_space(&capacity, &available) == FS_OK && available == total - 512);
     close_image();
 }
 
@@ -772,6 +818,34 @@ static void test_exfat_vdl(void) {
     CHECK(!memcmp(buf, "Hello", 5) && buf[10] == 'Z');
     for (i = 5; i < 12; ++i) if (i != 10) CHECK(!buf[i]);
     CHECK(fs_close(file) == FS_OK);
+    close_image();
+}
+
+static void test_usage(const char *image, bool exfat) {
+    char dir[] = "/tmp/nusb-usage-XXXXXX", path[128];
+    unsigned char before[512], saved[512];
+    uint32_t sector = exfat ? 0 : 1;
+    bool stale;
+    copy_image(image, 512);
+    CHECK(disk_read(0, before, sector, 1) == RES_OK);
+    if (exfat) before[112] = 100;
+    else memset(before + 488, 0, 4);
+    CHECK(disk_write(0, before, sector, 1) == RES_OK);
+    uint64_t writes = disk.writes;
+    CHECK(fs_check_usage(&stale, NULL) == FS_OK && stale && disk.writes == writes);
+    CHECK(setenv("NUSB_TEST_DOCUMENTS", "/dev/null", 1) == 0);
+    CHECK(storage_repair_usage() != FS_OK && disk.writes == writes);
+    CHECK(mkdtemp(dir) && !setenv("NUSB_TEST_DOCUMENTS", dir, 1));
+    CHECK(storage_repair_usage() == FS_OK && disk.writes == writes + 1);
+    CHECK(fs_check_usage(&stale, NULL) == FS_OK && !stale);
+    snprintf(path, sizeof(path), "%s/nUSB-%08x-0.bak.tns", dir, sector);
+    FILE *backup = fopen(path, "rb");
+    CHECK(backup && fread(saved, 1, sizeof(saved), backup) == sizeof(saved));
+    CHECK(!memcmp(before, saved, sizeof(saved)) && !fclose(backup));
+    CHECK(!unlink(path) && !rmdir(dir) && !unsetenv("NUSB_TEST_DOCUMENTS"));
+    CHECK(disk_read(0, saved, sector, 1) == RES_OK);
+    memcpy(before + (exfat ? 112 : 488), saved + (exfat ? 112 : 488), exfat ? 1 : 4);
+    CHECK(!memcmp(before, saved, sizeof(saved)));
     close_image();
 }
 
@@ -865,6 +939,9 @@ int main(int argc, char **argv) {
     test_locks();
     test_write_failures();
     test_write_generation();
+    test_space();
+    test_usage("fat32-sfd.img", false);
+    test_usage("exfat-sfd.img", true);
     test_disk_full("fat32-sfd.img");
     test_disk_full("exfat-sfd.img");
     test_exfat_media();

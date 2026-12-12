@@ -64,6 +64,10 @@ enum {
 FsResult fs_mount(const BlockDevice *disk);
 void fs_unmount(void);
 FsResult fs_volume_info(FsVolumeInfo *info);
+FsResult fs_space(uint64_t *total, uint64_t *available);
+/* A NULL backup performs only the check. Repair requires a durable copy of the old sector. */
+typedef FsResult (*FsBackup)(uint32_t sector, const void *data, uint32_t bytes);
+FsResult fs_check_usage(bool *stale, FsBackup backup);
 uint64_t fs_revision(void);
 /* A mount failure may provide a format-specific diagnostic. */
 const char *fs_mount_error(void);

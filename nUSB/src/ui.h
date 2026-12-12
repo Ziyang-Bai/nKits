@@ -2,8 +2,12 @@
 #define NUSB_UI_H
 
 #include "app.h"
+#include "common/ui.h"
+#include "nEdit/src/ime.h"
 
 typedef struct {
+    UiCanvas canvas;
+    const ImeView *composition;
     bool initialized;
     bool foreground;
     uint32_t cursor_control;

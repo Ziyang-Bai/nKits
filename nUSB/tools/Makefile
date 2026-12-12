@@ -37,7 +37,8 @@ $(BUILD)/resident_build.h: ../tests/build_id.py Makefile FORCE
 		--cppflags '$(subst ','"'"',$(CPPFLAGS))' --cflags '$(CFLAGS)' \
 		--asflags '$(ASFLAGS)' --ldflags='$(LDFLAGS)' --zehnflags '$(ZEHNFLAGS)' \
 		--extra-source tools/diagnose.h --extra-source tools/Makefile \
-		--extra-source ../common/ui.c --extra-source ../common/ui.h \
+		--extra-source ../common/ui.c --extra-source ../common/ui.h --extra-source ../common/repeat.h \
+		--extra-source ../common/information.h --extra-source ../common/language.h \
 		$(foreach source,$(filter tools/%,$(SOURCES)),--extra-source $(source)) \
 		--version '$(VERSION)' --commit '$(COMMIT)' --stage '$(STAGE)'
 

@@ -1,9 +1,12 @@
 #include "name_editor.h"
+#include "name_ime.h"
+#include "nEdit/pinyin/engine.h"
 
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <unistd.h>
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
@@ -256,6 +259,145 @@ static void test_hex(void) {
     name_editor_destroy(&editor);
 }
 
+static void test_candidate(void) {
+    static const char clipped[] = {'a', (char)0xe8, (char)0xb5};
+    NameEditor editor;
+    char full[255];
+    CHECK(name_editor_init(&editor, ".txt"));
+    action(&editor, INPUT_HOME);
+    CHECK(!name_editor_commit(&editor, "a/b", 3));
+    CHECK(!name_editor_commit(&editor, "a\0b", 3));
+    CHECK(!name_editor_commit(&editor, clipped, sizeof(clipped)));
+    CHECK(!editor.cursor && !strcmp(editor.text, ".txt") && editor.error[0]);
+    CHECK(name_editor_commit(&editor, "资料\xF0\x9F\x98\x80", 10));
+    CHECK(editor.cursor == 10 && name_editor_units(&editor) == 8);
+    CHECK(!strcmp(editor.text, "资料\xF0\x9F\x98\x80.txt") && !editor.error[0]);
+    name_editor_destroy(&editor);
+
+    memset(full, 'a', sizeof(full) - 1);
+    full[sizeof(full) - 1] = '\0';
+    CHECK(name_editor_init(&editor, full));
+    action(&editor, INPUT_HOME);
+    CHECK(!name_editor_commit(&editor, "资料", 6));
+    CHECK(!editor.cursor && !strcmp(editor.text, full) && editor.error[0]);
+    CHECK(name_editor_commit(&editor, "资", 3));
+    CHECK(editor.cursor == 3 && name_editor_units(&editor) == 255);
+    name_editor_destroy(&editor);
+}
+
+static char documents[] = "/tmp/nusb-ime-XXXXXX";
+static const InputEvent *events;
+static size_t remaining;
+static bool disconnect, candidates;
+static int mask;
+static NameEditResult result;
+
+const char *get_documents_dir(void) {
+    return documents;
+}
+
+int TCT_Local_Control_Interrupts(int next) {
+    int previous = mask;
+    mask = next;
+    return previous;
+}
+
+int nl_exec(const char *path, int argc, char *argv[]) {
+    CHECK(argc == 1);
+    char *args[] = {(char *)path, argv[0]};
+    ImeHost *host = (ImeHost *)pinyin_argument(2, args);
+    PinyinOptions options = {0};
+    CHECK(host);
+    mask = -1;
+    int status = pinyin_run(host, &options);
+    CHECK(mask == -1);
+    mask = 0;
+    return status;
+}
+
+unsigned msc_wait(void) {
+    CHECK(!mask);
+    return 328;
+}
+
+void input_advance(unsigned ticks) {
+    CHECK(ticks == 328);
+}
+
+InputEvent input_poll(InputMode mode) {
+    (void)mode;
+    CHECK(remaining);
+    --remaining;
+    return *events++;
+}
+
+void app_tick(App *app) {
+    CHECK(!mask);
+    if (disconnect && !remaining) {
+        name_editor_destroy(&app->editor);
+        app->view = APP_RESULT;
+    }
+}
+
+void app_handle(App *app, InputEvent event) {
+    CHECK(!mask && app->view == APP_EDITOR);
+    result = name_editor_handle(&app->editor, event);
+}
+
+static void draw(void *context, const ImeView *view) {
+    App *app = context;
+    CHECK(app->view == APP_EDITOR && app->editor.text);
+    if (!strcmp(view->preedit, "ni") && view->count && !strcmp(view->candidates[0], "你"))
+        candidates = true;
+}
+
+static void compose(App *app, const InputEvent *keys, size_t count) {
+    events = keys;
+    remaining = count;
+    result = NAME_EDITING;
+    name_ime_run(app, NULL, draw, app);
+    CHECK(!remaining);
+}
+
+static void test_pinyin(void) {
+    static const InputEvent insert[] = {
+        {INPUT_HOME, 0}, {INPUT_RIGHT, 0}, {INPUT_NONE, 0},
+        {INPUT_CHARACTER, 'n'}, {INPUT_CHARACTER, 'i'}, {INPUT_CHARACTER, 'x'},
+        {INPUT_DELETE, 0}, {INPUT_CHARACTER, '1'},
+        {INPUT_CHARACTER, 'n'}, {INPUT_BACK, 0}, {INPUT_IME_NEXT, 0}
+    };
+    static const InputEvent accept[] = {
+        {INPUT_CHARACTER, 'n'}, {INPUT_CHARACTER, 'i'}, {INPUT_ENTER, 0}, {INPUT_ENTER, 0}
+    };
+    const InputEvent catalog = {INPUT_CATALOG, 0}, cancel = {INPUT_BACK, 0};
+    App app = {.view = APP_EDITOR, .running = true};
+    char path[128];
+    CHECK(mkdtemp(documents));
+    CHECK(name_editor_init(&app.editor, "A.txt"));
+    name_ime_run(&app, NULL, draw, &app);
+    CHECK(app.editor.error[0] && !strcmp(app.editor.text, "A.txt"));
+
+    snprintf(path, sizeof(path), "%s/nedit-pinyin.tns", documents);
+    FILE *file = fopen(path, "wb");
+    CHECK(file && !fclose(file));
+    compose(&app, insert, sizeof(insert) / sizeof(insert[0]));
+    CHECK(candidates && result == NAME_EDITING && !app.editor.error[0]);
+    CHECK(!strcmp(app.editor.text, "A你.txt") && app.editor.cursor == 4);
+    compose(&app, &catalog, 1);
+    CHECK(app.editor.hex_mode);
+    action(&app.editor, INPUT_BACK);
+    compose(&app, accept, sizeof(accept) / sizeof(accept[0]));
+    CHECK(result == NAME_ACCEPTED && !strcmp(app.editor.text, "A你你.txt"));
+    compose(&app, &cancel, 1);
+    CHECK(result == NAME_CANCELLED);
+
+    disconnect = true;
+    compose(&app, accept, 2);
+    CHECK(app.view == APP_RESULT && !app.editor.text);
+    CHECK(!unlink(path));
+    CHECK(!rmdir(documents));
+}
+
 static void test_preserved(void) {
     static const char text[] = "MiXeD-e\xcc\x81-\xc3\xa9-\xe8\xb5\x84\xe6\x96\x99";
     NameEditor editor;
@@ -337,6 +479,8 @@ int main(void) {
     test_invalid();
     test_limits();
     test_hex();
+    test_candidate();
+    test_pinyin();
     test_preserved();
     test_view();
     puts("name editor tests passed");

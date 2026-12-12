@@ -43,6 +43,7 @@ static PortalLocation locations[128];
 static char location_paths[32768];
 static unsigned location_count, location_bytes;
 static bool locations_ready;
+static bool portal_overflow;
 
 static unsigned char lower(unsigned char c) {
     return c >= 'A' && c <= 'Z' ? c + ('a' - 'A') : c;
@@ -92,6 +93,7 @@ void native_namespace_invalidate(void) {
     if (epoch) ++epoch;
     incarnation_count = 0;
     locations_ready = false;
+    portal_overflow = false;
 }
 
 void native_namespace_reset(void) {
@@ -144,6 +146,7 @@ FsResult native_namespace_prepare(const FsEntry *entry, NativeRetirement *retire
 }
 
 void native_namespace_finish(const NativeRetirement *retirement, FsResult result) {
+    if (result == FS_OK) portal_overflow = false;
     if (result == FS_IO_ERROR || result == FS_NO_DEVICE || result == FS_CANCELLED) {
         native_namespace_invalidate();
     } else if (result == FS_OK && retirement && retirement->epoch == epoch &&
@@ -237,9 +240,13 @@ static FsResult portal_next(NativePortal *portal, FsEntry *entry, bool *end) {
         status = fs_opendir(portal->path, &dir);
         if (status != FS_OK) return portal->error = status;
         /* Only ordinals survive a descent; no open ancestor DIRs or path copies. */
-        for (i = 0; i <= frame->ordinal; ++i) {
+        for (i = 0; ; ++i) {
             status = fs_next(dir, entry, &finished);
             if (status != FS_OK || finished) break;
+            if (i >= frame->ordinal && entry->is_directory) {
+                frame->ordinal = i + 1;
+                break;
+            }
         }
         fs_closedir(dir);
         if (status != FS_OK) return portal->error = status;
@@ -248,8 +255,6 @@ static FsResult portal_next(NativePortal *portal, FsEntry *entry, bool *end) {
             --portal->depth;
             continue;
         }
-        ++frame->ordinal;
-        if (!entry->is_directory) continue;
         for (i = 0; i < portal->depth; ++i) {
             if (portal->stack[i].cluster == entry->identity.directory_cluster)
                 return portal->error = FS_IO_ERROR;
@@ -347,6 +352,9 @@ static FsResult portal_resolve(const char *token, NativeResolved *result) {
     FsEntry entry;
     char name[NATIVE_NAME_MAX];
     bool end, found = false;
+    /* The OS resolves each shortcut separately. An overlong path prevents
+       the same uniqueness check for every token until the tree changes. */
+    if (portal_overflow) return FS_PATH_TOO_LONG;
     status = cached_directory(token, result);
     if (status != FS_NOT_FOUND) return status;
     locations_ready = false;
@@ -368,6 +376,7 @@ static FsResult portal_resolve(const char *token, NativeResolved *result) {
         result->portal = true;
     }
     native_portal_close(portal);
+    if (status == FS_PATH_TOO_LONG) portal_overflow = true;
     if (status != FS_OK) return status;
     /* A complete scan establishes uniqueness; idle remounts revalidate each path. */
     locations_ready = true;

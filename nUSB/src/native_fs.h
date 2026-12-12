@@ -5,6 +5,7 @@
 
 const char *native_fs_install(ResidentApi *api);
 bool native_fs_ready(void);
+bool native_fs_busy(void);
 void native_fs_session_changed(uint32_t session_id, uint32_t generation);
 void native_fs_namespace_changed(void);
 FsResult native_fs_internal_stat(const char *path, FsEntry *entry);
@@ -21,5 +22,6 @@ FsResult native_fs_internal_write(int handle, const void *buf, uint32_t count, u
 FsResult native_fs_internal_seek(int handle, uint32_t offset, int whence, uint32_t *position);
 FsResult native_fs_internal_sync(int handle);
 FsResult native_fs_internal_close(int handle);
+FsResult native_fs_internal_space(uint64_t *total, uint64_t *available);
 
 #endif

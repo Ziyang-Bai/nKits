@@ -1,5 +1,6 @@
 .syntax unified
 .arm
+#ifdef NUSB_DIAGNOSTIC
 .text
 .align 2
 .global resident_publish
@@ -26,6 +27,7 @@ resident_publish:
     msr cpsr_c, r4
     pop {r4, pc}
 .size resident_publish, .-resident_publish
+#endif
 
 .data
 .align 2
@@ -34,7 +36,7 @@ resident_publish:
 resident_gate_words:
     .word 0xe59ff004
     .word 0x6e555342
-    .word 4
+    .word 5
     .word 0
     .word 0
 .size resident_gate_words, .-resident_gate_words

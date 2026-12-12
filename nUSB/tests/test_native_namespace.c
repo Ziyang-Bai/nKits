@@ -261,6 +261,24 @@ static void test_path_limit(void) {
     CHECK(status == FS_PATH_TOO_LONG);
     CHECK(native_portal_next(portal, &resolved, name, &end) == FS_PATH_TOO_LONG);
     native_portal_close(portal);
+    FsEntry entry;
+    char token[260];
+    CHECK(fs_stat("0:/docs", &entry) == FS_OK);
+    CHECK(native_namespace_portal_path(&entry, NULL, token, sizeof(token)) == FS_OK);
+    CHECK(native_namespace_resolve(token, false, &resolved) == FS_PATH_TOO_LONG);
+    uint64_t before = disk.reads;
+    CHECK(native_namespace_resolve(token, false, &resolved) == FS_PATH_TOO_LONG);
+    CHECK(disk.reads == before);
+    char branch[4096] = "0:/deep";
+    for (unsigned i = 0; i < 8; ++i) {
+        size_t length = strlen(branch);
+        branch[length] = '/';
+        memset(branch + length + 1, 'd', 240);
+    }
+    CHECK(fs_rename(branch, "0:/branch") == FS_OK);
+    native_namespace_finish(NULL, FS_OK);
+    CHECK(native_namespace_resolve(token, false, &resolved) == FS_OK);
+    CHECK(!strcmp(resolved.path, "0:/docs"));
     close_image();
 }
 

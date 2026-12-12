@@ -1,6 +1,7 @@
 #include "usb_msc.h"
 #include "bot.h"
 #include "resident.h"
+#include "resident_check.h"
 #include "resident_internal.h"
 #include "native_fs.h"
 #include "usb_msc_native.h"
@@ -90,6 +91,7 @@ static struct {
     bool closing;
     bool reap;
     bool reaping;
+    bool quarantined;
     uint8_t in_buf[BOT_TRANSFER_LIMIT];
     uint8_t out_buf[BOT_TRANSFER_LIMIT];
     usb_device_request_t request;
@@ -147,12 +149,23 @@ static void reap(void) {
     /* Detach sees no shared handles while close waits for EHCI unlink. */
     release_transfer(in_xfer, in_pipe);
     release_transfer(out_xfer, out_pipe);
+    mask = os->TCT_Local_Control_Interrupts(-1);
     usb.reaping = false;
+    if (usb.quarantined && !usb.api->session_active && !usb.operation && !usb.closing &&
+        !usb.in.pending && !usb.out.pending) {
+        usb.quarantined = false;
+        usb.api->state = RESIDENT_READY;
+        usb.bot.needs_reset = true;
+    }
+    os->TCT_Local_Control_Interrupts(mask);
 }
 
 static void quarantine(MscResult error) {
-    if (usb.api->state != RESIDENT_FAILED) usb.api->last_error = error;
-    usb.api->state = RESIDENT_FAILED;
+    if (usb.api->state != RESIDENT_FAILED) {
+        usb.api->last_error = error;
+        usb.quarantined = true;
+        usb.api->state = RESIDENT_FAILED;
+    }
     usb.info.ready = false;
 }
 
@@ -304,13 +317,22 @@ static int match(device_t self) {
            UMATCH_IFACECLASS_IFACESUBCLASS_IFACEPROTO : UMATCH_NONE;
 }
 
+uint32_t msc_backend_generation(void) {
+    return usb.info.generation;
+}
+
+static void change_media(bool connected, bool ejected) {
+    usb.info = (MscInfo){.connected = connected, .ejected = ejected,
+                         .generation = usb.info.generation + 1};
+}
+
 static int attach(device_t self) {
     MscSoftc *sc = os->device_get_softc(self);
     struct usb_attach_arg *args = os->device_get_ivars(self);
-    if (!sc || !args || !match(self) || usb.owner || usb.operation || usb.reaping ||
-        usb.in.pending || usb.out.pending || usb.api->state == RESIDENT_FAILED)
-        return ENXIO;
+    if (!sc || !args || !match(self) || usb.owner || usb.operation || usb.closing ||
+        usb.reaping || usb.in.pending || usb.out.pending) return ENXIO;
     reap();
+    if (usb.api->state == RESIDENT_FAILED) return ENXIO;
     usb_interface_descriptor_t *id = os->usbd_get_interface_descriptor(args->iface);
     uint8_t in = 0, out = 0;
     for (unsigned i = 0; i < id->bNumEndpoints; ++i) {
@@ -337,20 +359,14 @@ static int attach(device_t self) {
     usb.owner = self;
     usb.device = args->device;
     usb.iface = args->iface;
-    usb.info.connected = true;
-    usb.info.ready = false;
-    usb.info.sector_size = 0;
-    usb.info.sector_count = 0;
-    ++usb.info.generation;
+    change_media(true, false);
     return 0;
 }
 
 static int detach(device_t self) {
     MscSoftc *sc = os->device_get_softc(self);
     if (!sc || usb.owner != self) return 0;
-    usb.info.connected = false;
-    usb.info.ready = false;
-    ++usb.info.generation;
+    change_media(false, false);
     abort_transfers();
     if (usb.in.pending || usb.out.pending) quarantine(MSC_NO_DEVICE);
     usb.owner = NULL;
@@ -387,29 +403,44 @@ static void session_changed(void) {
     native_fs_session_changed(usb.api->session_id, generation);
 }
 
-static MscResult backend_open(MscInfo *info, const MscHooks *hooks) {
+static MscResult acquire(MscInfo *info, const MscHooks *hooks, const uint32_t *eject) {
     reap();
-    if (info) *info = usb.info;
-    if (usb.api->state == RESIDENT_FAILED) return usb.api->last_error;
-    if (usb.api->session_active || usb.operation || usb.reaping) return MSC_BUSY;
-    if (!usb.info.connected) {
+    int mask = os->TCT_Local_Control_Interrupts(-1);
+    bool busy = usb.operation || usb.reaping || usb.closing || usb.in.pending ||
+                usb.out.pending || ((hooks || eject) && native_fs_busy());
+    MscResult result = resident_claim(usb.api, &usb.info, busy, eject);
+    if (result != MSC_OK) {
         if (info) *info = usb.info;
-        return MSC_NO_DEVICE;
+        os->TCT_Local_Control_Interrupts(mask);
+        return result;
     }
-    usb.api->session_active = 1;
-    ++usb.api->session_id;
     usb.operation = true;
     if (hooks) usb.hooks = *hooks;
     else memset(&usb.hooks, 0, sizeof(usb.hooks));
-    MscResult result = open_transfer(&usb.in, usb.bot.ep_in);
+    os->TCT_Local_Control_Interrupts(mask);
+
+    result = open_transfer(&usb.in, usb.bot.ep_in);
     if (result == MSC_OK) result = open_transfer(&usb.out, usb.bot.ep_out);
     if (result == MSC_OK) result = bot_probe(&usb.bot, &usb.info);
+    if (result == MSC_OK && eject) result = bot_eject(&usb.bot);
+    mask = os->TCT_Local_Control_Interrupts(-1);
+    if (!usb.info.connected) result = MSC_NO_DEVICE;
+    else if (result == MSC_OK && eject) change_media(false, true);
     usb.operation = false;
-    if (result != MSC_OK) backend_close();
-    else session_changed();
+    os->TCT_Local_Control_Interrupts(mask);
+    if (result != MSC_OK || eject) backend_close();
+    if (result == MSC_OK) session_changed();
     usb.api->last_error = result;
     if (info) *info = usb.info;
     return result;
+}
+
+static MscResult backend_open(MscInfo *info, const MscHooks *hooks) {
+    return acquire(info, hooks, NULL);
+}
+
+static MscResult backend_eject(uint32_t generation) {
+    return acquire(NULL, NULL, &generation);
 }
 
 static MscResult backend_read(uint32_t lba, uint32_t count, void *buf) {
@@ -474,6 +505,7 @@ void msc_backend_init(ResidentApi *api) {
     api->read = backend_read;
     api->write = backend_write;
     api->sync = backend_sync;
+    api->eject = backend_eject;
     api->close = backend_close;
     api->poll = backend_poll;
     usb.methods[0] = match;
@@ -507,6 +539,15 @@ MscResult msc_write(uint32_t lba, uint32_t count, const void *buf) {
 MscResult msc_sync(void) {
     ResidentApi *api = resident_api();
     return api ? api->sync() : MSC_IO_ERROR;
+}
+
+MscResult msc_eject(void) {
+    ResidentApi *api = resident_api();
+    if (!api) return MSC_IO_ERROR;
+    if (api->session_active) return MSC_BUSY;
+    MscInfo info;
+    api->poll(&info);
+    return api->eject(info.generation);
 }
 
 void msc_close(void) {

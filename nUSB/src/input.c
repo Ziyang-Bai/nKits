@@ -45,6 +45,9 @@ static const CharacterKey characters[] = {
 };
 
 static uint32_t previous;
+static unsigned repeat_ticks;
+static bool repeating, repeat_shift, repeat_control;
+static InputMode repeat_mode;
 static bool previous_characters[sizeof(characters) / sizeof(characters[0])];
 
 static InputEvent event(InputAction action, uint32_t character) {
@@ -56,13 +59,19 @@ static InputEvent event(InputAction action, uint32_t character) {
 
 void input_reset(void) {
     previous = 0;
+    repeating = false;
     memset(previous_characters, 0, sizeof(previous_characters));
 }
 
-InputEvent input_read(void) {
+void input_advance(unsigned ticks) {
+    repeat_ticks = ticks < repeat_ticks ? repeat_ticks - ticks : 0;
+}
+
+InputEvent input_poll(InputMode mode) {
     uint32_t keys = 0, edges;
     bool shift = isKeyPressed(KEY_NSPIRE_SHIFT);
     bool control = isKeyPressed(KEY_NSPIRE_CTRL);
+    bool character_down = false;
     InputEvent character = event(INPUT_NONE, 0);
     size_t index;
     if (isKeyPressed(KEY_NSPIRE_UP)) keys |= 1u;
@@ -77,17 +86,37 @@ InputEvent input_read(void) {
     if (isKeyPressed(KEY_NSPIRE_HOME)) keys |= 256u;
     if (isKeyPressed(KEY_NSPIRE_DEL)) keys |= 512u;
     if (isKeyPressed(KEY_NSPIRE_CAT)) keys |= 1024u;
+    if (isKeyPressed(KEY_NSPIRE_TAB)) keys |= 2048u;
+    if (isKeyPressed(KEY_NSPIRE_FLAG)) keys |= 4096u;
     edges = keys & ~previous;
     previous = keys;
     /* Record every key, including characters consumed by a shortcut. */
     for (index = 0; index < sizeof(characters) / sizeof(characters[0]); ++index) {
         bool down = (isKeyPressed)(characters[index].key);
+        character_down |= down;
         if (down && !previous_characters[index] && !control &&
             character.action == INPUT_NONE) {
             character = event(INPUT_CHARACTER,
                               shift ? characters[index].shifted : characters[index].normal);
         }
         previous_characters[index] = down;
+    }
+    bool arrow = !control && (keys == 1u || keys == 2u || keys == 64u || keys == 128u);
+    bool erase = keys == 512u && mode != INPUT_BROWSE;
+    /* Don't carry a deletion past the end of a Pinyin composition. */
+    if (character_down || (!arrow && !erase)) {
+        repeating = false;
+    } else if (edges) {
+        repeating = true;
+        repeat_shift = shift;
+        repeat_control = control;
+        repeat_mode = mode;
+        repeat_ticks = 400u * 32768u / 1000u;
+    } else if (shift != repeat_shift || control != repeat_control || (erase && mode != repeat_mode)) {
+        repeating = false;
+    } else if (repeating && !repeat_ticks) {
+        edges = keys;
+        repeat_ticks = 80u * 32768u / 1000u;
     }
     if (edges & 8u) return event(INPUT_BACK, 0);
     if (edges & 16u) return event(INPUT_REFRESH, 0);
@@ -100,5 +129,7 @@ InputEvent input_read(void) {
     if (edges & 256u) return event(INPUT_HOME, 0);
     if (edges & 512u) return event(control ? INPUT_BACKSPACE : INPUT_DELETE, 0);
     if (edges & 1024u) return event(INPUT_CATALOG, 0);
+    if (edges & 2048u) return event(INPUT_TAB, 0);
+    if (edges & 4096u) return event(INPUT_IME_NEXT, 0);
     return character;
 }

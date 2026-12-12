@@ -13,6 +13,7 @@ typedef enum {
 typedef struct {
     bool connected;
     bool ready;
+    bool ejected;
     uint32_t generation;
     uint32_t sector_size;
     uint64_t sector_count;
@@ -27,6 +28,8 @@ MscResult msc_open(MscInfo *info, const MscHooks *hooks);
 MscResult msc_read(uint32_t lba, uint32_t count, void *buf);
 MscResult msc_write(uint32_t lba, uint32_t count, const void *buf);
 MscResult msc_sync(void);
+/* Requires an idle disk. Success keeps it offline until a physical replug. */
+MscResult msc_eject(void);
 void msc_close(void);
 void msc_poll(MscInfo *info);
 /* Wait about 10ms with OS interrupts enabled; return elapsed 32768Hz ticks. */

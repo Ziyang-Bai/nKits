@@ -3,6 +3,12 @@
 #include "resident_internal.h"
 #include "resident_build.h"
 #include "native_fs.h"
+#ifndef NUSB_DIAGNOSTIC
+#include "common/resident.h"
+#include "common/settings_menu.h"
+#include "common/language.h"
+#include "common/draw.h"
+#endif
 
 #include <libndls.h>
 #include <string.h>
@@ -31,18 +37,120 @@ static bool usb_available(void) {
 
 static const char *last_error(MscResult result) {
     switch (result) {
-        case MSC_NO_DEVICE: return "USB disconnected; restart nUSB";
+        case MSC_NO_DEVICE: return "USB disconnected; reconnect drive";
         case MSC_UNSUPPORTED: return "USB device unsupported";
-        case MSC_TIMEOUT: return "USB timeout; restart calculator";
+        case MSC_TIMEOUT: return "USB timeout";
         case MSC_PROTOCOL_ERROR: return "USB protocol error";
-        case MSC_CANCELLED: return "USB cancelled; restart calculator";
+        case MSC_CANCELLED: return "USB cancelled";
         case MSC_BUSY: return "USB busy";
         case MSC_STALLED: return "USB endpoint stalled";
         case MSC_COMMAND_FAILED: return "USB command failed";
         case MSC_WRITE_PROTECTED: return "USB drive is write-protected";
-        default: return "USB I/O error; restart calculator";
+        default: return "USB I/O error";
     }
 }
+
+#ifndef NUSB_DIAGNOSTIC
+static struct {
+    SettingsMenu menu;
+    void (*home)(void);
+    void (*browser)(int);
+    void (*message)(int, const uint16_t *, const uint16_t *, const char **);
+    const volatile uint32_t *context;
+    uint32_t refreshed, selected;
+    bool request;
+} shell;
+
+static bool browsing(void) {
+    uint32_t context = *shell.context;
+    if (!resident_ram_range(context, 0x6e8)) return false;
+    const uint32_t *pcl = (const uint32_t *)context;
+    if (pcl[0x66c / 4]) return false; /* TI_PCL_GetCurrentMenu */
+    const uint32_t *views = (const uint32_t *)pcl[0x6e4 / 4];
+    return resident_ram_range((uint32_t)views, 32) && views[4] && (views[7] & 0xff) == 4;
+}
+
+static void menu_action(void *button, unsigned command, unsigned event) {
+    (void)button;
+    (void)command;
+    if (api.foreground || shell.request || (event != 0x14c0bu && event != 0x14c0du)) return;
+    shell.selected = msc_backend_generation();
+    shell.request = true;
+}
+
+static void eject_message(MscResult result) {
+    const char *text;
+    if (result == MSC_OK)
+        text = ui_text("Safe to remove the USB drive.", "现在可以拔出 USB 设备。", "Vous pouvez retirer le lecteur USB.");
+    else if (result == MSC_NO_DEVICE)
+        text = ui_text("USB drive absent or changed.", "USB 设备未连接或已更换。", "Lecteur USB absent ou remplacé.");
+    else if (result == MSC_BUSY)
+        text = ui_text("USB busy. Close USB documents and retry.", "USB 正忙。请关闭 USB 文档后重试。", "USB occupé. Fermez les documents USB et réessayez.");
+    else
+        text = ui_text("Eject failed. Do not unplug the drive.", "弹出失败，请勿拔出 USB 设备。", "Échec de l’éjection. Ne retirez pas le lecteur.");
+    const uint16_t title[] = {'n','U','S','B',0};
+    uint16_t body[96];
+    const char *description[] = {"DLG", NULL};
+    ui_utf8_to_u16(text, body, 96);
+    shell.message(0, title, body, description);
+}
+
+static bool tick(void *state) {
+    (void)state;
+    return shell.context && !api.foreground && (shell.request ||
+        (shell.refreshed != msc_backend_generation() && !api.session_active && !native_fs_busy()));
+}
+
+static void event(void *state, struct s_ns_event *ev) {
+    /* Only service idle notifications, never redirect a key to a new view. */
+    if (ev->type || !tick(state)) return;
+    unsigned mask = resident_lock();
+    resident_unlock(mask & ~0xc0u);
+    if (shell.request) {
+        shell.request = false;
+        eject_message(api.eject(shell.selected));
+    } else {
+        shell.refreshed = msc_backend_generation();
+        api.poll(NULL);
+        if (browsing()) {
+            /* The SDK's refresh_osscr pair restores document-list focus. */
+            shell.home();
+            shell.browser(0x1b5a);
+        }
+    }
+    resident_unlock(mask);
+}
+
+static const char *install_shell(void) {
+    bool fresh;
+    const char *error;
+    if (resident_install(NUSB_RESIDENT_MAGIC, NUSB_BUILD_ID, &shell, sizeof(shell),
+                         tick, event, &fresh, &error) != &shell)
+        return error ? error : "USB event hook conflict";
+    shell.home = resident_native(e_refresh_homescr);
+    shell.browser = resident_native(e_refresh_docbrowser);
+    shell.message = resident_native(e_show_dialog_box2_);
+    /* Follow refresh_homescr's active-view getter. The explorer is view 4
+       in the same table; never invoke its opener from another application. */
+    const uint32_t *home = (const uint32_t *)shell.home;
+    const uint32_t *browser = (const uint32_t *)shell.browser;
+    if (!home || !browser || !shell.message || home[0] != 0xe92d4070u ||
+        (home[1] >> 24) != 0xeb || home[4] != 0xe59f4044u || home[6] != 0xe59056e4u ||
+        !resident_ram_range(home[23], 4) || browser[0] != 0xe92d41f0u ||
+        browser[1] != 0xe59f4610u || browser[2] != 0xe59f2610u ||
+        browser[0x630 / 4] != home[23]) return "USB browser refresh unsupported";
+    const uint32_t *view = (const uint32_t *)((uintptr_t)(home + 3) +
+                           ((int32_t)(home[1] << 8) >> 6));
+    if (!resident_ram_range((uint32_t)view, 24) || view[0] != 0xe59f100cu ||
+        view[1] != 0xe5910000u || view[2] != 0xe59036e4u || view[3] != 0xe1d301dcu ||
+        view[4] != 0xe12fff1eu || view[5] != home[23]) return "USB browser refresh unsupported";
+    shell.context = (const uint32_t *)home[23];
+    ui_language_init();
+    if (!settings_menu(&shell.menu, SETTINGS_EJECT, true, menu_action, &error))
+        return error;
+    return NULL;
+}
+#endif
 
 static const char *reuse(uint32_t addr, uint32_t entry, bool cas) {
     if (!resident_ram_range(addr, 5 * sizeof(uint32_t))) return "USB hook conflict";
@@ -63,7 +171,8 @@ static const char *reuse(uint32_t addr, uint32_t entry, bool cas) {
         case RESIDENT_BUSY: return "USB busy";
         case RESIDENT_UNAVAILABLE:
             if (!found->session_active) found->poll(NULL);
-            return last_error(found->last_error);
+            if (found->state != RESIDENT_READY) return last_error(found->last_error);
+            break;
         case RESIDENT_COMPATIBLE: break;
     }
     if (!found->folder_ready()) return "Restart to restore USB folder";
@@ -112,6 +221,7 @@ const char *resident_init(bool *publisher) {
     api.internal_seek = native_fs_internal_seek;
     api.internal_sync = native_fs_internal_sync;
     api.internal_close = native_fs_internal_close;
+    api.internal_space = native_fs_internal_space;
     resident_trampoline[0] = first;
     resident_trampoline[1] = second;
     resident_trampoline[3] = addr + 8;
@@ -137,7 +247,18 @@ const char *resident_init(bool *publisher) {
         api.last_error = MSC_IO_ERROR;
         return error;
     }
-    return NULL;
+#ifndef NUSB_DIAGNOSTIC
+    error = install_shell();
+    if (error) {
+        api.state = RESIDENT_FAILED;
+        api.last_error = MSC_UNSUPPORTED;
+    }
+#endif
+    return error;
+}
+
+void resident_foreground(bool foreground) {
+    if (active) active->foreground = foreground;
 }
 
 ResidentApi *resident_api(void) {

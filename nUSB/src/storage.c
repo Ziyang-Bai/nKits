@@ -8,6 +8,7 @@
 #include <libndls.h>
 #else
 #include <dirent.h>
+#include <sys/statvfs.h>
 #include <unistd.h>
 #include <utime.h>
 #endif
@@ -43,18 +44,21 @@ struct StorageDir {
 };
 static unsigned mutations;
 static uint64_t internal_revision;
+static bool documents_changed;
 
 bool storage_mutating(void) { return mutations != 0; }
+bool storage_changed(void) { return documents_changed; }
 uint64_t storage_revision(StorageKind kind) {
     return kind == STORAGE_USB ? fs_revision() : internal_revision;
 }
 static void namespace_changed(StorageKind kind, FsResult result) {
+    if (result == FS_OK) documents_changed = true;
 #ifndef NUSB_HOST
     if (kind == STORAGE_USB && (result == FS_OK || result == FS_IO_ERROR ||
         result == FS_NO_DEVICE || result == FS_CANCELLED))
         resident_api()->namespace_changed();
 #else
-    (void)kind; (void)result;
+    (void)kind;
 #endif
 }
 static FsResult io_error(void) {
@@ -556,6 +560,65 @@ FsResult storage_set_metadata(const StorageLocation *location, uint8_t attribute
 #endif
     }
     --mutations; return result;
+}
+static FsResult backup_sector(uint32_t sector, const void *data, uint32_t bytes) {
+    StorageLocation location = {.kind = STORAGE_INTERNAL};
+    StorageFile *file;
+    FsResult result;
+    uint32_t actual;
+    for (unsigned i = 0; ; ++i) {
+        snprintf(location.path, sizeof(location.path), "/documents/nUSB-%08lx-%u.bak.tns",
+                 (unsigned long)sector, i);
+        result = storage_open(&location, FS_OPEN_WRITE | FS_OPEN_CREATE | FS_OPEN_EXCLUSIVE, &file);
+        if (result != FS_EXISTS) break;
+    }
+    if (result != FS_OK) return result;
+    result = storage_write(file, data, bytes, &actual);
+    if (result == FS_OK && actual != bytes) result = FS_NO_SPACE;
+    if (result == FS_OK) result = storage_sync(file);
+    FsResult closed = storage_close(file);
+    if (result == FS_OK) result = closed;
+    if (result == FS_OK) result = storage_open(&location, FS_OPEN_READ, &file);
+    if (result == FS_OK) {
+        unsigned char block[512];
+        for (uint32_t offset = 0; offset < bytes; offset += sizeof(block)) {
+            result = storage_read(file, block, sizeof(block), &actual);
+            if (result != FS_OK) break;
+            if (actual != sizeof(block) || memcmp(block, (const uint8_t *)data + offset, actual)) {
+                result = FS_IO_ERROR;
+                break;
+            }
+        }
+        closed = storage_close(file);
+        if (result == FS_OK) result = closed;
+    }
+    if (result != FS_OK) storage_unlink(&location);
+    return result;
+}
+
+FsResult storage_repair_usage(void) {
+    bool stale;
+    ++mutations;
+    FsResult result = fs_check_usage(&stale, backup_sector);
+    --mutations;
+    return result;
+}
+
+FsResult storage_space(const StorageLocation *location, uint64_t *total, uint64_t *available) {
+    FsResult result = checked(location);
+    if (result != FS_OK || !total || !available) return result != FS_OK ? result : FS_INVALID_ARGUMENT;
+    if (location->kind == STORAGE_USB) return fs_space(total, available);
+#ifdef NUSB_HOST
+    const char *root = getenv("NUSB_TEST_DOCUMENTS");
+    struct statvfs st;
+    if (!root || !*root) return FS_INVALID_ARGUMENT;
+    if (statvfs(root, &st)) return io_error();
+    *total = (uint64_t)st.f_blocks * st.f_frsize;
+    *available = (uint64_t)st.f_bavail * st.f_frsize;
+    return FS_OK;
+#else
+    return resident_api()->internal_space(total, available);
+#endif
 }
 FsResult storage_limits(const StorageLocation *location, StorageLimits *limits) {
     FsResult result = checked(location);

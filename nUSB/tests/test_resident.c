@@ -34,7 +34,8 @@ static void test_api(void) {
     api.internal_seek = CODE(internal_seek, 0x10001000u);
     api.internal_sync = CODE(internal_sync, 0x10001000u);
     api.internal_close = CODE(internal_close, 0x10001000u);
-    assert(NUSB_RESIDENT_ABI == 4);
+    api.internal_space = CODE(internal_space, 0x10001000u);
+    api.eject = CODE(eject, 0x10001000u);
     assert(resident_check_api(&api, build_id) == RESIDENT_COMPATIBLE);
     api.session_active = 1;
     assert(resident_check_api(&api, build_id) == RESIDENT_COMPATIBLE);
@@ -54,7 +55,7 @@ static void test_api(void) {
     api.magic = 0;
     assert(resident_check_api(&api, build_id) == RESIDENT_CONFLICT);
     api.magic = NUSB_RESIDENT_MAGIC;
-    api.abi = 3;
+    api.abi = NUSB_RESIDENT_ABI - 1;
     assert(resident_check_api(&api, build_id) == RESIDENT_UPDATE);
     api.abi = NUSB_RESIDENT_ABI + 1;
     assert(resident_check_api(&api, build_id) == RESIDENT_UPDATE);
@@ -87,6 +88,8 @@ static void test_api(void) {
     REQUIRE_POINTER(internal_seek);
     REQUIRE_POINTER(internal_sync);
     REQUIRE_POINTER(internal_close);
+    REQUIRE_POINTER(internal_space);
+    REQUIRE_POINTER(eject);
 #undef REQUIRE_POINTER
     api.fattime = CODE(fattime, 0x10001001u);
     assert(resident_check_api(&api, build_id) == RESIDENT_COMPATIBLE);
@@ -103,6 +106,31 @@ static void test_api(void) {
     assert(resident_check_api(&api, build_id) == RESIDENT_CONFLICT);
 #endif
 #undef CODE
+}
+
+static void test_eject_ownership(void) {
+    ResidentApi api = {.state = RESIDENT_READY, .session_id = 9};
+    MscInfo info = {.connected = true, .generation = 3};
+    uint32_t selected = info.generation;
+    assert(resident_claim(&api, &info, false, NULL) == MSC_OK);
+    assert(resident_claim(&api, &info, false, &selected) == MSC_BUSY);
+    assert(api.session_active && api.session_id == 10);
+    api.session_active = 0;
+    assert(resident_claim(&api, &info, true, &selected) == MSC_BUSY);
+    api.state = RESIDENT_FAILED;
+    api.last_error = MSC_TIMEOUT;
+    assert(resident_claim(&api, &info, false, &selected) == MSC_TIMEOUT);
+    api.state = RESIDENT_READY;
+    info = (MscInfo){.ejected = true, .generation = 4};
+    assert(resident_claim(&api, &info, false, NULL) == MSC_NO_DEVICE);
+    info = (MscInfo){.connected = true, .generation = 6};
+    /* A delayed Settings action must not eject the replacement disk. */
+    assert(resident_claim(&api, &info, false, &selected) == MSC_NO_DEVICE);
+    assert(!api.session_active && api.session_id == 10);
+    selected = info.generation;
+    assert(resident_claim(&api, &info, false, &selected) == MSC_OK);
+    assert(api.session_active && api.session_id == 11);
+    assert(resident_claim(&api, &info, false, NULL) == MSC_BUSY);
 }
 
 int main(void) {
@@ -131,6 +159,7 @@ int main(void) {
     assert(!resident_prologue(0xe92d4010u, 0xe1a0f001u, false));
     assert(!resident_prologue(0xe92d4010u, 0xe1a0500fu, false));
     test_api();
+    test_eject_ownership();
     puts("resident tests passed");
     return 0;
 }

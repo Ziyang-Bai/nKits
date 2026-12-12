@@ -60,7 +60,8 @@ typedef struct {
     int (*first)(NativeStat *, const char *);
     int (*next)(NativeStat *);
     int (*done)(NativeStat *);
-    uintptr_t format, format_info, free_space;
+    uintptr_t format, format_info;
+    int (*free_space)(uint16_t, uint8_t *, uint16_t *, uint32_t *, uint32_t *);
     int (*node_new)(uint16_t, const char *, void **);
     int (*node_free)(uint16_t, void *);
     int (*node_string)(uint16_t, void *, char *);
@@ -138,6 +139,7 @@ static uint32_t case_trampoline[5];
 #define EXACT_MATCH ((void *)1)
 static uint32_t semaphore[10];
 static void *lock_owner;
+static unsigned caller_mask;
 static int (*sem_create)(void *, const char *, unsigned, uint8_t);
 static int (*sem_obtain)(void *, unsigned);
 static int (*sem_release)(void *);
@@ -258,10 +260,24 @@ static bool enter(void) {
     unsigned cpsr;
     __asm__ volatile("mrs %0, cpsr" : "=r"(cpsr));
     void *task = current_task();
-    if ((cpsr & 0x80) || !task || task == lock_owner) return false;
-    if (sem_obtain(semaphore, UINT32_MAX)) return false;
+    if (!task || task == lock_owner) return false;
+    /* nl_exec masks interrupts. Only unblock USB completions for the
+       launched reader while it is inside the filesystem. */
+    if (cpsr & 0x80) {
+        if (task != resident->document_task) return false;
+        irq_control(0);
+    }
+    if (sem_obtain(semaphore, UINT32_MAX)) {
+        if (cpsr & 0x80) irq_control(cpsr & 0xc0);
+        return false;
+    }
+    caller_mask = cpsr & 0xc0;
     lock_owner = task;
     return true;
+}
+
+bool native_fs_busy(void) {
+    return references || lock_owner;
 }
 
 static void close_session(void) {
@@ -275,8 +291,10 @@ static void close_session(void) {
 
 static void leave(void) {
     if (!references) close_session();
+    unsigned mask = caller_mask;
     lock_owner = NULL;
     sem_release(semaphore);
+    if (mask & 0x80) irq_control(mask);
 }
 
 static uint32_t disk_generation(void *ctx) {
@@ -1230,6 +1248,31 @@ FsResult native_fs_internal_close(int handle) {
     }
     file_user_give(6);
     return result;
+}
+
+FsResult native_fs_internal_space(uint64_t *total, uint64_t *available) {
+    if (!total || !available) return FS_INVALID_ARGUMENT;
+    /* REL free_space: sectors/cluster, bytes/sector, free and total clusters.
+       Check the argument stores and output widths before calling this slot. */
+    const uint32_t *p = (const uint32_t *)original.free_space;
+    if (!words(p, 118) || p[0] != 0xe92d4800u || p[2] != 0xe24dd040u ||
+        p[3] != 0xe50b103cu || p[4] != 0xe50b2040u || p[5] != 0xe50b3044u ||
+        p[6] != 0xe14b03b6u || p[105] != 0xe51b303cu || p[106] != 0xe5c32000u ||
+        p[110] != 0xe51b3040u || p[111] != 0xe1c320b0u ||
+        p[113] != 0xe51b3044u || p[114] != 0xe5832000u ||
+        p[116] != 0xe59b3004u || p[117] != 0xe5832000u) return FS_UNSUPPORTED;
+    if (file_user_take(6)) return FS_IO_ERROR;
+    uint8_t sectors;
+    uint16_t bytes;
+    uint32_t free_clusters, clusters;
+    int result = original.free_space(mount->disk, &sectors, &bytes, &free_clusters, &clusters);
+    file_user_give(6);
+    if (result) return internal_status(result);
+    if (!sectors || !bytes || !clusters || free_clusters > clusters) return FS_IO_ERROR;
+    uint64_t unit = (uint64_t)sectors * bytes;
+    *total = unit * clusters;
+    *available = unit * free_clusters;
+    return FS_OK;
 }
 
 FsResult native_fs_internal_stat(const char *path, FsEntry *entry) {

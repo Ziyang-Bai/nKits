@@ -33,7 +33,11 @@ FsResult storage_unlink(const StorageLocation *location);
 FsResult storage_rename(const StorageLocation *from, const StorageLocation *to);
 FsResult storage_set_metadata(const StorageLocation *location, uint8_t attributes, const FsTimes *times);
 FsResult storage_limits(const StorageLocation *location, StorageLimits *limits);
+/* Volume data bytes; the destination need not exist yet. */
+FsResult storage_space(const StorageLocation *location, uint64_t *total, uint64_t *available);
+FsResult storage_repair_usage(void);
 uint64_t storage_revision(StorageKind kind);
 bool storage_mutating(void);
+bool storage_changed(void);
 
 #endif

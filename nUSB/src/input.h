@@ -1,22 +1,19 @@
 #ifndef NUSB_INPUT_H
 #define NUSB_INPUT_H
 
-#include <stdint.h>
+#include "nEdit/src/input.h"
 
-typedef enum {
-    INPUT_NONE, INPUT_UP, INPUT_DOWN, INPUT_PAGE_UP, INPUT_PAGE_DOWN,
-    INPUT_ENTER, INPUT_BACK, INPUT_REFRESH, INPUT_MENU,
-    INPUT_LEFT, INPUT_RIGHT, INPUT_HOME, INPUT_END,
-    INPUT_DELETE, INPUT_BACKSPACE, INPUT_CATALOG, INPUT_CHARACTER
-} InputAction;
+/* The Pinyin module consumes nEdit's InputEvent ABI directly. */
+#define INPUT_ENTER INPUT_NEWLINE
+#define INPUT_BACK INPUT_EXIT
+#define INPUT_REFRESH INPUT_RELOAD
+#define INPUT_CATALOG INPUT_SYMBOLS
 
-typedef struct {
-    InputAction action;
-    uint32_t character;
-} InputEvent;
+typedef enum { INPUT_BROWSE, INPUT_EDIT, INPUT_COMPOSING } InputMode;
 
 void input_reset(void);
-/* Poll once; only INPUT_CHARACTER carries a Unicode scalar. Held keys do not repeat. */
-InputEvent input_read(void);
+InputEvent input_poll(InputMode mode);
+/* Advance repeat with msc_wait's 32768 Hz ticks, not USB pump polls. */
+void input_advance(unsigned ticks);
 
 #endif

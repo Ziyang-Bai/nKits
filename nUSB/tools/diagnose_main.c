@@ -20,13 +20,13 @@ static Gc graphics;
 
 static void clear(void) {
     ui_present(&ui);
-    gui_gc_begin(graphics);
+    ui_canvas_begin(&ui.canvas);
     ui_draw_header(graphics, &ui_themes[0], "nUSB - automatic diagnostics");
 }
 
 static void present(void) {
-    ui_gc_finish(graphics);
-    gui_gc_blit_to_screen(graphics);
+    ui_canvas_end(&ui.canvas);
+    lcd_blit(ui_canvas_pixels(&ui.canvas), SCR_320x240_565);
     ui_present(&ui);
 }
 
@@ -70,7 +70,7 @@ static bool confirm(void) {
     input_reset();
     InputAction action;
     for (;;) {
-        action = input_read().action;
+        action = input_poll(INPUT_BROWSE).action;
         if (action == INPUT_ENTER || action == INPUT_BACK) break;
         msleep(20);
     }
@@ -122,7 +122,7 @@ int main(void) {
     }
     screen_ready = ui_init(&ui);
     if (!screen_ready) return 1;
-    graphics = gui_gc_global_GC();
+    graphics = ui.canvas.gc;
     if (!confirm()) { ui_destroy(&ui); return 0; }
     FILE *report = report_open(path);
     if (!report) {

@@ -16,5 +16,7 @@ typedef enum {
 } ResidentCheck;
 
 ResidentCheck resident_check_api(const ResidentApi *api, const char *build_id);
+MscResult resident_claim(ResidentApi *api, const MscInfo *info, bool busy,
+                         const uint32_t *eject_generation);
 
 #endif

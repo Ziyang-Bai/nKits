@@ -31,6 +31,7 @@ typedef struct {
     unsigned read_count;
     unsigned write_count;
     unsigned sync_count;
+    unsigned eject_count;
     uint32_t write_lba[16];
     uint32_t write_blocks[16];
     const uint8_t *write_data;
@@ -162,6 +163,12 @@ static MscResult bulk(void *ctx, uint8_t endpoint, void *buf, uint32_t len,
             CHECK(p[14] == 10 && dev->len == 0);
             for (i = 1; i < 10; ++i) CHECK(dev->cdb[i] == 0);
             ++dev->sync_count;
+        }
+        if (dev->cdb[0] == 0x1b) {
+            const uint8_t eject[] = {0x1b, 0, 0, 0, 2, 0};
+            CHECK(dev->sync_count && p[14] == 6 && dev->len == 0);
+            CHECK(!memcmp(dev->cdb, eject, sizeof(eject)));
+            ++dev->eject_count;
         }
         dev->residue = dev->status ? dev->len : 0;
         dev->phase = dev->len ? 1 : 2;
@@ -313,7 +320,7 @@ static MscResult inquiry(Device *dev) {
 
 static void test_probe(void) {
     Device dev;
-    MscInfo info = {true, false, 17, 0, 0};
+    MscInfo info = {.connected = true, .generation = 17};
     unsigned i;
     for (i = 512; i <= 4096; i *= 2) {
         init(&dev);
@@ -916,6 +923,59 @@ static void test_write_interruption(void) {
     }
 }
 
+static void test_eject(void) {
+    Device dev;
+    MscInfo info = {0};
+    uint8_t data[512];
+    init(&dev);
+    CHECK(bot_eject(&dev.bot) == MSC_NO_DEVICE && !dev.command_count);
+    CHECK(bot_probe(&dev.bot, &info) == MSC_OK);
+    dev.event_count = 0;
+    CHECK(bot_eject(&dev.bot) == MSC_OK);
+    CHECK(!strcmp(dev.events, "CSCS") && dev.eject_count == 1);
+    CHECK(bot_read(&dev.bot, 0, 1, data) == MSC_NO_DEVICE);
+    CHECK(bot_write(&dev.bot, 0, 1, data) == MSC_NO_DEVICE);
+    CHECK(bot_eject(&dev.bot) == MSC_NO_DEVICE && dev.eject_count == 1);
+    CHECK(bot_probe(&dev.bot, &info) == MSC_OK);
+    CHECK(bot_read(&dev.bot, 0, 1, data) == MSC_OK);
+
+    init(&dev);
+    CHECK(bot_probe(&dev.bot, &info) == MSC_OK);
+    dev.sync_unsupported = true;
+    dev.sense = (BotSense){5, 0x20, 0};
+    dev.mode6_size = 24;
+    dev.mode6[0] = 23;
+    dev.mode6[4] = 8;
+    dev.mode6[5] = 18;
+    dev.mode6[6] = 4;
+    CHECK(bot_eject(&dev.bot) == MSC_UNSUPPORTED && !dev.eject_count);
+    dev.mode6[6] = 0;
+    CHECK(bot_eject(&dev.bot) == MSC_OK && dev.eject_count == 1);
+
+    const BotSense sense[] = {{5, 0x20, 0}, {5, 0x24, 0}, {5, 0x53, 2},
+                              {2, 0x3a, 0}, {6, 0x28, 0}, {3, 0x11, 0}};
+    const MscResult expected[] = {MSC_OK, MSC_OK, MSC_UNSUPPORTED, MSC_NO_DEVICE,
+                                  MSC_BUSY, MSC_COMMAND_FAILED};
+    for (unsigned i = 0; i < sizeof(sense) / sizeof(*sense); ++i) {
+        init(&dev);
+        CHECK(bot_probe(&dev.bot, &info) == MSC_OK);
+        dev.fail_opcode = 0x1b;
+        dev.fail_count = 1;
+        dev.sense = sense[i];
+        CHECK(bot_eject(&dev.bot) == expected[i]);
+        CHECK(dev.sync_count == 1 && dev.eject_count == 1 && dev.sense_count == 1);
+        CHECK((dev.bot.sector_count == 0) == (expected[i] == MSC_OK));
+    }
+
+    init(&dev);
+    CHECK(bot_probe(&dev.bot, &info) == MSC_OK);
+    dev.csw_result = MSC_TIMEOUT;
+    CHECK(bot_eject(&dev.bot) == MSC_TIMEOUT && !dev.eject_count);
+    dev.csw_result = MSC_OK;
+    dev.event_count = 0;
+    CHECK(bot_eject(&dev.bot) == MSC_OK && !strcmp(dev.events, "RIOCSCS"));
+}
+
 static void test_commands(void) {
     Device dev;
     uint8_t cdb[10] = {0x2a};
@@ -930,6 +990,12 @@ static void test_commands(void) {
     cdb[1] = 0;
     cdb[0] = 0x04;
     CHECK(bot_exec(&dev.bot, cdb, 6, NULL, 0) == MSC_UNSUPPORTED);
+    cdb[0] = 0x1b;
+    CHECK(bot_exec(&dev.bot, cdb, 6, NULL, 0) == MSC_UNSUPPORTED);
+    cdb[4] = 2;
+    cdb[1] = 1;
+    CHECK(bot_exec(&dev.bot, cdb, 6, NULL, 0) == MSC_UNSUPPORTED);
+    cdb[1] = cdb[4] = 0;
     cdb[0] = 0x28;
     CHECK(bot_exec(&dev.bot, cdb, 10, data, BOT_TRANSFER_LIMIT + 1) == MSC_UNSUPPORTED);
     CHECK(bot_exec(&dev.bot, cdb, 10, NULL, 512) == MSC_UNSUPPORTED);
@@ -953,6 +1019,7 @@ int main(void) {
     test_sync_cache_pages();
     test_sync_cache_errors();
     test_sync_cache_reset();
+    test_eject();
     test_recovery();
     test_interruption();
     test_commands();

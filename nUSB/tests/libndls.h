@@ -46,9 +46,14 @@ TEST_KEY(KEY_NSPIRE_EXP, 67); TEST_KEY(KEY_NSPIRE_SQU, 68);
 TEST_KEY(KEY_NSPIRE_FRAC, 69); TEST_KEY(KEY_NSPIRE_THETA, 70);
 TEST_KEY(KEY_NSPIRE_QUESEXCL, 71); TEST_KEY(KEY_NSPIRE_QUOTE, 72);
 TEST_KEY(KEY_NSPIRE_CLICK, 73);
+TEST_KEY(KEY_NSPIRE_TAB, 74); TEST_KEY(KEY_NSPIRE_FLAG, 75);
 
 #undef TEST_KEY
-#define TEST_KEY_COUNT 74
+#define TEST_KEY_COUNT 76
+
+const char *get_documents_dir(void);
+int nl_exec(const char *path, int argc, char *argv[]);
+int TCT_Local_Control_Interrupts(int mask);
 
 bool isKeyPressed(const t_key *key);
 #define isKeyPressed(key) (isKeyPressed)(&(key))

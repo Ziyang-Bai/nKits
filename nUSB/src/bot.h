@@ -57,5 +57,6 @@ MscResult bot_probe(Bot *bot, MscInfo *info);
 MscResult bot_read(Bot *bot, uint32_t lba, uint32_t count, void *buf);
 MscResult bot_write(Bot *bot, uint32_t lba, uint32_t count, const void *buf);
 MscResult bot_sync(Bot *bot);
+MscResult bot_eject(Bot *bot);
 
 #endif

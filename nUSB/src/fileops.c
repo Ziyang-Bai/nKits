@@ -9,9 +9,11 @@
 typedef enum {
     JOB_CANON_SOURCE, JOB_CANON_DESTINATION, JOB_CHECK_ROOT, JOB_CHECK_PARENT, JOB_CHECK_SOURCE_PARENT,
     JOB_VISIT, JOB_OPEN_DIR, JOB_NEXT, JOB_LEAVE, JOB_TARGET, JOB_MKDIR, JOB_UNLINK,
-    JOB_TEMP, JOB_OPEN_SOURCE, JOB_DATA, JOB_SYNC, JOB_CLOSE_OUTPUT,
-    JOB_CLOSE_INPUT, JOB_TEMP_METADATA, JOB_PUBLISH, JOB_ATTRIBUTES,
-    JOB_RENAME, JOB_CASE_TEMP, JOB_CASE_FINISH, JOB_CASE_RESTORE, JOB_SKIP_TEMP,
+    JOB_SPACE, JOB_RECOVERY, JOB_RESTORE, JOB_TEMP, JOB_OPEN_SOURCE, JOB_DATA,
+    JOB_CHECKPOINT, JOB_APPEND, JOB_SYNC, JOB_CLOSE_OUTPUT, JOB_CLOSE_INPUT,
+    JOB_VERIFY_SOURCE, JOB_VERIFY_TEMP, JOB_COMPARE, JOB_TEMP_METADATA,
+    JOB_BACKUP, JOB_PUBLISH, JOB_ATTRIBUTES, JOB_DROP_BACKUP,
+    JOB_RENAME, JOB_CASE_TEMP, JOB_CASE_FINISH, JOB_CASE_RESTORE,
     JOB_CLEAN_SYNC, JOB_CLEAN_OUTPUT, JOB_CLEAN_INPUT, JOB_CLEAN_TEMP
 } JobStep;
 typedef struct {
@@ -20,7 +22,12 @@ typedef struct {
     uint64_t ordinal;
     FsTimes times;
     uint8_t attributes;
+    bool merged;
 } JobFrame;
+typedef struct JobRename {
+    struct JobRename *next;
+    char paths[];
+} JobRename;
 struct FileJob {
     FileOperation operation;
     FileJobStatus status;
@@ -29,12 +36,14 @@ struct FileJob {
     StorageDir *dir;
     StorageFile *input, *output;
     JobFrame *frames;
+    JobRename *renames;
     size_t depth, capacity, canonical_offset, scan_base;
-    uint64_t revision[2], resume, file_done;
+    uint64_t revision[2], resume, file_done, compared;
     uint32_t temp_counter;
     bool temp_exhausted, temp_exists, cleanup_healthy, scanning, removing;
     bool case_only, direct, choosing;
-    JobStep step, resume_step;
+    bool overwrite, resumed, backed_up, published, verifying, checkpointed, restore_published;
+    JobStep step;
     FsEntry entry, candidate;
     char last_name[768];
     bool candidate_found;
@@ -75,15 +84,18 @@ static void fail_at(FileJob *job, FsResult result, const char *path) {
             job->status.failure_path[sizeof(job->status.failure_path) - 1] = 0;
         }
     }
-    if ((result == FS_NO_DEVICE || result == FS_IO_ERROR || result == FS_WRITE_PROTECTED) &&
-        (!path || (job->temporary.kind == STORAGE_USB) == !strncmp(path, "0:/", 3)))
+    if (result == FS_NO_DEVICE && job->status.destination.kind == STORAGE_USB)
         job->cleanup_healthy = false;
     storage_closedir(job->dir); job->dir = NULL;
+    if (job->backed_up && job->step == JOB_ATTRIBUTES) job->restore_published = true;
     if (job->step < JOB_CLEAN_SYNC) job->step = JOB_CLEAN_SYNC;
-    if (result == FS_CANCELLED) job->status.phase = FILE_CANCELLING;
+    if (result == FS_CANCELLED || job->status.phase == FILE_CONFLICT)
+        job->status.phase = FILE_CANCELLING;
 }
 void fileops_fail(FileJob *job, FsResult result) {
-    if (job && result != FS_OK) fail_at(job, result, job->status.source.path);
+    if (!job || result == FS_OK) return;
+    fail_at(job, result, result == FS_NO_DEVICE && job->status.source.kind != STORAGE_USB
+        ? job->status.destination.path : job->status.source.path);
 }
 static FsResult push(FileJob *job) {
     JobFrame *frame;
@@ -107,6 +119,7 @@ static FsResult push(FileJob *job) {
     frame->cluster = job->entry.identity.directory_cluster;
     frame->ordinal = 0; frame->times = entry_times(&job->entry);
     frame->attributes = job->entry.attributes;
+    frame->merged = false;
     job->last_name[0] = 0;
     job->step = JOB_OPEN_DIR;
     return FS_OK;
@@ -124,7 +137,8 @@ static void pass_complete(FileJob *job) {
         if (job->operation == FILE_DELETE) {
             job->removing = true; job->status.phase = FILE_DELETING; job->step = JOB_VISIT;
         } else {
-            job->status.phase = FILE_COPYING; job->step = JOB_VISIT;
+            job->status.phase = FILE_COPYING;
+            job->step = !job->direct && job->status.items_total > 1 ? JOB_SPACE : JOB_VISIT;
         }
     } else if (!job->removing && job->operation == FILE_MOVE && !job->status.skipped) {
         job->removing = true;
@@ -165,14 +179,115 @@ static FsResult temporary_name(FileJob *job) {
     StorageLocation parent = job->status.destination;
     if (job->temp_exhausted) return FS_EXISTS;
     storage_parent(&parent);
-    snprintf(name, sizeof(name), ".nusb-%08lx.part", (unsigned long)job->temp_counter);
-    if (job->temp_counter == UINT32_MAX) job->temp_exhausted = true;
-    else ++job->temp_counter;
+    do {
+        snprintf(name, sizeof(name), ".nusb-%08lx.part", (unsigned long)job->temp_counter);
+        if (job->temp_counter == UINT32_MAX) job->temp_exhausted = true;
+        else ++job->temp_counter;
+        if (strcasecmp(name, strrchr(job->status.destination.path, '/') + 1)) break;
+        if (job->temp_exhausted) return FS_EXISTS;
+    } while (true);
     return storage_join(&job->temporary, &parent, name);
 }
-static void conflict(FileJob *job) {
+/* Names locate candidates, never authorize reusing or deleting them. */
+static FsResult recovery_path(FileJob *job, StorageLocation *path, bool backup) {
+    StorageLocation parent = job->status.destination;
+    const unsigned char *p = (const unsigned char *)strrchr(parent.path, '/') + 1;
+    uint32_t hash = 2166136261u;
+    char name[24];
+    for (; *p; ++p) hash = (hash ^ *p) * 16777619u;
+    if (!backup) {
+        for (p = (const unsigned char *)job->status.source.path; *p; ++p)
+            hash = (hash ^ *p) * 16777619u;
+        hash ^= (uint32_t)job->entry.size ^ (uint32_t)(job->entry.size >> 32);
+    }
+    storage_parent(&parent);
+    snprintf(name, sizeof(name), ".nusb-%08lx.%s", (unsigned long)hash, backup ? "bak" : "work");
+    if (!strcasecmp(name, strrchr(job->status.destination.path, '/') + 1))
+        return FS_INVALID_ARGUMENT;
+    return storage_join(path, &parent, name);
+}
+
+static void clear_options(FileJob *job) {
+    job->status.can_overwrite = job->status.can_resume = job->status.can_restore = false;
+    job->status.resume_bytes = 0;
+}
+
+static FsResult start_copy(FileJob *job) {
+    if (!job->buffer) job->buffer = malloc(STORAGE_COPY_CHUNK);
+    if (!job->buffer) return FS_NO_MEMORY;
+    job->status.phase = FILE_COPYING;
+    job->step = job->status.items_total == 1 ? JOB_SPACE :
+                job->resumed ? JOB_VERIFY_SOURCE : JOB_TEMP;
+    return FS_OK;
+}
+
+static bool is_source(FileJob *job, const StorageLocation *path, const FsEntry *entry) {
+    if (job->status.source.kind != path->kind) return false;
+    if (path->kind == STORAGE_USB) return same_identity(&job->entry, entry);
+    return !strcasecmp(job->status.source.path, path->path);
+}
+
+static FsResult check_recovery(FileJob *job) {
+    FsEntry entry;
+    FsResult result = recovery_path(job, &job->canonical, true);
+    if (result == FS_PATH_TOO_LONG && job->direct && !job->overwrite) {
+        job->step = JOB_RENAME;
+        return FS_OK;
+    }
+    if (result != FS_OK) return result;
+    result = storage_stat(&job->canonical, &entry);
+    if (result == FS_OK) {
+        strcpy(job->status.backup_path, job->canonical.path);
+        job->status.can_restore = !job->overwrite && !entry.is_directory && !(entry.attributes & 1) &&
+            !is_source(job, &job->canonical, &entry);
+        job->status.phase = FILE_CONFLICT;
+        return FS_OK;
+    }
+    if (result != FS_NOT_FOUND) return result;
+    if (job->direct) {
+        job->step = job->overwrite ? JOB_BACKUP : JOB_RENAME;
+        return FS_OK;
+    }
+    result = recovery_path(job, &job->temporary, false);
+    if (result != FS_OK) return result;
+    result = storage_stat(&job->temporary, &entry);
+    if (result == FS_NOT_FOUND) return start_copy(job);
+    if (result != FS_OK) return result;
+    strcpy(job->status.temporary_path, job->temporary.path);
     job->status.phase = FILE_CONFLICT;
-    job->resume_step = JOB_TARGET;
+    job->status.can_resume = !entry.is_directory && !(entry.attributes & 1) &&
+        entry.size && entry.size <= job->entry.size && !is_source(job, &job->temporary, &entry);
+    job->status.resume_bytes = entry.size;
+    return FS_OK;
+}
+
+/* Only renamed children need a mapping for the move's verification pass. */
+static FsResult child_destination(FileJob *job, const char *name) {
+    if (job->removing) {
+        JobRename *item;
+        for (item = job->renames; item; item = item->next) {
+            if (!strcmp(item->paths, job->status.source.path)) {
+                strcpy(job->status.destination.path, item->paths + strlen(item->paths) + 1);
+                return FS_OK;
+            }
+        }
+    }
+    return storage_join(&job->status.destination, &job->status.destination, name);
+}
+
+static FsResult read_chunk(StorageFile *file, unsigned char *buf, uint32_t count) {
+    uint32_t actual;
+    FsResult result = storage_read(file, buf, count, &actual);
+    return result == FS_OK && actual != count ? FS_IO_ERROR : result;
+}
+static void published(FileJob *job) {
+    job->published = job->backed_up;
+    if (job->backed_up) job->step = JOB_DROP_BACKUP;
+    else if (job->direct) finish(job, FS_OK);
+    else {
+        job->status.phase = FILE_COPYING;
+        next_item(job);
+    }
 }
 static void canonical_start(FileJob *job, StorageKind kind) {
     job->canonical.kind = kind;
@@ -241,17 +356,43 @@ FsResult fileops_decide(FileJob *job, FileDecision decision, const char *new_nam
     StorageLocation parent, previous;
     if (!job || job->status.phase != FILE_CONFLICT) return FS_INVALID_ARGUMENT;
     if (decision == FILE_CANCEL) { fileops_cancel(job); return FS_OK; }
-    if (decision == FILE_SKIP) {
+    if (decision == FILE_OVERWRITE && job->status.can_overwrite) {
+        job->overwrite = true;
+        job->status.phase = FILE_COPYING; job->step = JOB_RECOVERY;
+    } else if (decision == FILE_RESUME && job->status.can_resume) {
+        if (job->entry.is_directory) {
+            result = push(job);
+            if (result != FS_OK) return result;
+            job->frames[job->depth - 1].merged = true;
+            job->status.phase = FILE_COPYING;
+        } else {
+            job->resumed = true; job->file_done = job->status.resume_bytes;
+            result = start_copy(job);
+            if (result != FS_OK) return result;
+        }
+    } else if (decision == FILE_RESTORE_BACKUP && job->status.can_restore) {
+        job->status.phase = FILE_FINISHING; job->step = JOB_RESTORE;
+    } else if (decision == FILE_SKIP) {
         ++job->status.skipped; job->status.phase = FILE_COPYING;
-        if (job->temp_exists) job->step = JOB_SKIP_TEMP;
-        else next_item(job);
-        return FS_OK;
+        job->status.temporary_path[0] = job->status.backup_path[0] = 0;
+        next_item(job);
     }
+    if (job->status.phase != FILE_CONFLICT) { clear_options(job); return FS_OK; }
     if (decision != FILE_RENAME_ITEM) return FS_INVALID_ARGUMENT;
     previous = job->status.destination;
     parent = job->status.destination; storage_parent(&parent);
     result = storage_join(&job->status.destination, &parent, new_name);
     if (result != FS_OK) return result;
+    result = destination_check(job, &job->entry);
+    if (result != FS_OK) { job->status.destination = previous; return result; }
+    if (job->operation == FILE_MOVE && job->depth) {
+        size_t size = strlen(job->status.source.path) + 1;
+        JobRename *item = malloc(sizeof(*item) + size + strlen(job->status.destination.path) + 1);
+        if (!item) { job->status.destination = previous; return FS_NO_MEMORY; }
+        memcpy(item->paths, job->status.source.path, size);
+        strcpy(item->paths + size, job->status.destination.path);
+        item->next = job->renames; job->renames = item;
+    }
     /* A longer replacement can invalidate descendants: repeat the read-only scan. */
     if (job->entry.is_directory) {
         if (!job->depth) job->root_destination = job->status.destination;
@@ -259,11 +400,11 @@ FsResult fileops_decide(FileJob *job, FileDecision decision, const char *new_nam
         job->scanning = true; job->status.phase = FILE_SCANNING;
         job->step = JOB_VISIT;
     } else {
-        result = destination_check(job, &job->entry);
-        if (result != FS_OK) { job->status.destination = previous; return result; }
         if (!job->depth) job->root_destination = job->status.destination;
-        job->status.phase = FILE_COPYING; job->step = job->resume_step;
+        job->status.phase = FILE_COPYING; job->step = JOB_TARGET;
     }
+    job->status.temporary_path[0] = job->status.backup_path[0] = 0;
+    clear_options(job);
     return FS_OK;
 }
 void fileops_step(FileJob *job) {
@@ -277,7 +418,7 @@ void fileops_step(FileJob *job) {
             (job->operation != FILE_DELETE && storage_revision(job->root_destination.kind) != job->revision[job->root_destination.kind])) {
             fail_at(job, FS_IO_ERROR, failure); return;
         }
-        if (job->status.cancel_requested && job->step != JOB_CASE_RESTORE) {
+        if (job->status.cancel_requested && job->step != JOB_CASE_RESTORE && !job->published) {
             if (job->step == JOB_CASE_FINISH) {
                 job->status.result = FS_CANCELLED; job->step = JOB_CASE_RESTORE;
             } else { fail_at(job, FS_CANCELLED, NULL); return; }
@@ -357,7 +498,10 @@ void fileops_step(FileJob *job) {
                 else next_item(job);
             } else if (job->removing) {
                 if (job->entry.is_directory) result = push(job);
-                else job->step = JOB_UNLINK;
+                else if (job->operation == FILE_MOVE) {
+                    job->file_done = job->entry.size;
+                    job->step = JOB_VERIFY_SOURCE;
+                } else job->step = JOB_UNLINK;
             } else job->step = JOB_TARGET;
             break;
         case JOB_UNLINK:
@@ -391,8 +535,8 @@ void fileops_step(FileJob *job) {
             ++frame->ordinal;
             job->entry = entry;
             result = storage_join(&job->status.source, &job->status.source, entry.name);
-            if (result == FS_OK && job->operation != FILE_DELETE && !job->removing)
-                result = storage_join(&job->status.destination, &job->status.destination, entry.name);
+            if (result == FS_OK && job->operation != FILE_DELETE)
+                result = child_destination(job, entry.name);
             if (result == FS_OK) job->step = JOB_VISIT;
             break;
         }
@@ -404,7 +548,8 @@ void fileops_step(FileJob *job) {
                     if (result == FS_OK) ++job->status.deleted;
                 } else {
                     failure = job->status.destination.path;
-                    result = storage_set_metadata(&job->status.destination, frame->attributes, &frame->times);
+                    if (!frame->merged)
+                        result = storage_set_metadata(&job->status.destination, frame->attributes, &frame->times);
                     if (result == FS_OK) ++job->status.copied;
                 }
             }
@@ -413,6 +558,8 @@ void fileops_step(FileJob *job) {
         }
         case JOB_TARGET: {
             FsEntry target;
+            job->overwrite = job->resumed = job->checkpointed = false;
+            job->file_done = 0;
             failure = job->status.destination.path;
             result = storage_stat(&job->status.destination, &target);
             if (result == FS_OK) {
@@ -423,25 +570,55 @@ void fileops_step(FileJob *job) {
                         !strcmp(name, target.name);
                 }
                 if (job->case_only) job->step = JOB_CASE_TEMP;
-                else conflict(job);
+                else {
+                    job->status.phase = FILE_CONFLICT;
+                    if (!is_source(job, &job->status.destination, &target) && !(target.attributes & 1)) {
+                        job->status.can_overwrite = !target.is_directory && !job->entry.is_directory;
+                        if (job->status.can_overwrite) job->candidate = target;
+                        if (!job->direct && target.is_directory && job->entry.is_directory) {
+                            StorageLocation parent = job->status.destination;
+                            storage_parent(&parent);
+                            result = storage_join(&job->canonical, &parent, target.name);
+                            if (result != FS_OK) break;
+                            job->status.can_resume = !ancestor(job->canonical.path, job->root_source.path);
+                        }
+                    }
+                }
                 result = FS_OK; break;
             }
             if (result != FS_NOT_FOUND) break;
             result = FS_OK;
-            if (job->direct) { job->step = JOB_RENAME; break; }
-            if (job->entry.is_directory) job->step = JOB_MKDIR;
-            else {
-                job->file_done = 0;
-                if (!job->buffer) job->buffer = malloc(STORAGE_COPY_CHUNK);
-                if (!job->buffer) result = FS_NO_MEMORY;
-                else job->step = JOB_TEMP;
+            job->step = !job->entry.is_directory ? JOB_RECOVERY : job->direct ? JOB_RENAME : JOB_MKDIR;
+            break;
+        }
+        case JOB_RECOVERY:
+            failure = job->status.destination.path;
+            result = check_recovery(job);
+            break;
+        case JOB_RESTORE:
+            failure = job->canonical.path;
+            result = storage_rename(&job->canonical, &job->status.destination); revisions(job);
+            if (result == FS_OK) {
+                job->status.backup_path[0] = 0;
+                ++job->status.skipped; job->status.phase = FILE_COPYING;
+                next_item(job);
             }
+            break;
+        case JOB_SPACE: {
+            uint64_t total, available;
+            StorageLocation parent = job->status.destination;
+            storage_parent(&parent); failure = job->status.destination.path;
+            result = storage_space(&parent, &total, &available);
+            if (result == FS_OK && job->status.bytes_total - job->file_done > available)
+                result = FS_NO_SPACE;
+            job->step = job->status.items_total > 1 ? JOB_VISIT :
+                        job->resumed ? JOB_VERIFY_SOURCE : JOB_TEMP;
             break;
         }
         case JOB_MKDIR:
             failure = job->status.destination.path;
             result = storage_mkdir(&job->status.destination); revisions(job);
-            if (result == FS_EXISTS) { conflict(job); result = FS_OK; }
+            if (result == FS_EXISTS) { job->step = JOB_TARGET; result = FS_OK; }
             else if (result == FS_OK) result = push(job);
             break;
         case JOB_TEMP:
@@ -462,17 +639,25 @@ void fileops_step(FileJob *job) {
             if (result == FS_OK) job->step = JOB_DATA;
             break;
         case JOB_DATA: {
-            uint32_t count, actual = 0, written = 0;
+            uint32_t count, written;
             uint64_t remaining = job->entry.size - job->file_done;
             if (!remaining) { job->status.phase = FILE_FINISHING; job->step = JOB_SYNC; break; }
             count = remaining > STORAGE_COPY_CHUNK ? STORAGE_COPY_CHUNK : (uint32_t)remaining;
-            result = storage_read(job->input, job->buffer, count, &actual);
+            result = read_chunk(job->input, job->buffer, count);
             if (result != FS_OK) break;
-            if (actual != count) { result = FS_IO_ERROR; break; }
             failure = job->temporary.path;
             result = storage_write(job->output, job->buffer, count, &written);
-            job->file_done += written; job->status.bytes_done += written;
             if (result == FS_OK && written != count) result = FS_NO_SPACE;
+            if (result != FS_OK) break;
+            job->file_done += written;
+            if (!job->checkpointed) {
+                if (job->file_done == job->entry.size) job->status.phase = FILE_FINISHING;
+                job->step = JOB_SYNC;
+            } else {
+                job->status.bytes_done += written;
+                if (job->file_done < job->entry.size && job->file_done % (32 * STORAGE_COPY_CHUNK) < written)
+                    result = storage_sync(job->output);
+            }
             break;
         }
         case JOB_SYNC:
@@ -480,52 +665,143 @@ void fileops_step(FileJob *job) {
             if (result == FS_OK) job->step = JOB_CLOSE_OUTPUT;
             break;
         case JOB_CLOSE_OUTPUT:
-            failure = job->temporary.path; result = storage_close(job->output); job->output = NULL;
-            if (result == FS_OK) job->step = JOB_CLOSE_INPUT;
+            failure = job->removing ? job->status.destination.path : job->temporary.path;
+            result = storage_close(job->output); job->output = NULL;
+            if (result == FS_OK) {
+                if (job->removing) job->step = JOB_CLOSE_INPUT;
+                else if (!job->checkpointed && job->file_done) job->step = JOB_CHECKPOINT;
+                else if (job->file_done < job->entry.size) job->step = JOB_APPEND;
+                else job->step = JOB_CLOSE_INPUT;
+            }
+            break;
+        case JOB_CHECKPOINT: {
+            /* Only a synced, closed prefix gets a discoverable recovery name. */
+            StorageLocation saved;
+            failure = job->temporary.path;
+            result = recovery_path(job, &saved, false);
+            if (result == FS_OK) result = storage_rename(&job->temporary, &saved);
+            revisions(job);
+            if (result == FS_OK) {
+                job->temporary = saved;
+                strcpy(job->status.temporary_path, saved.path);
+                job->checkpointed = true;
+                job->status.bytes_done += job->file_done;
+                job->step = job->file_done < job->entry.size ? JOB_APPEND : JOB_CLOSE_INPUT;
+            }
+            break;
+        }
+        case JOB_APPEND:
+            failure = job->temporary.path;
+            result = storage_open(&job->temporary, FS_OPEN_WRITE, &job->output);
+            if (result == FS_OK && storage_size(job->output) != job->file_done) result = FS_IO_ERROR;
+            if (result == FS_OK) result = storage_seek(job->output, job->file_done);
+            if (result == FS_OK) {
+                job->verifying = false; job->status.phase = FILE_COPYING;
+                job->step = JOB_DATA;
+            }
             break;
         case JOB_CLOSE_INPUT:
             result = storage_close(job->input); job->input = NULL;
-            if (result == FS_OK) job->step = JOB_TEMP_METADATA;
+            if (result == FS_OK) {
+                job->step = job->removing ? JOB_UNLINK : job->verifying ? JOB_TEMP_METADATA : JOB_VERIFY_SOURCE;
+                job->verifying = false;
+            }
             break;
+        case JOB_VERIFY_SOURCE:
+            if (!job->removing) job->status.phase = FILE_FINISHING;
+            job->verifying = true;
+            result = storage_open(&job->status.source, FS_OPEN_READ, &job->input);
+            if (result == FS_OK && storage_size(job->input) != job->entry.size) result = FS_IO_ERROR;
+            if (result == FS_OK) job->step = JOB_VERIFY_TEMP;
+            break;
+        case JOB_VERIFY_TEMP:
+            failure = job->removing ? job->status.destination.path : job->temporary.path;
+            result = storage_open(job->removing ? &job->status.destination : &job->temporary,
+                                  FS_OPEN_READ, &job->output);
+            if (result == FS_OK && storage_size(job->output) != job->file_done) result = FS_IO_ERROR;
+            if (result == FS_OK) { job->compared = 0; job->step = JOB_COMPARE; }
+            break;
+        case JOB_COMPARE: {
+            uint64_t remaining = job->file_done - job->compared;
+            uint32_t count = STORAGE_COPY_CHUNK / 2;
+            if (remaining < count) count = (uint32_t)remaining;
+            if (count) {
+                result = read_chunk(job->input, job->buffer, count);
+                if (result != FS_OK) break;
+                failure = job->removing ? job->status.destination.path : job->temporary.path;
+                result = read_chunk(job->output, job->buffer + count, count);
+                if (result == FS_OK && memcmp(job->buffer, job->buffer + count, count)) result = FS_IO_ERROR;
+                if (result != FS_OK) break;
+                job->compared += count;
+            }
+            if (job->compared == job->file_done) {
+                if (job->resumed) {
+                    job->status.bytes_done += job->file_done;
+                    job->checkpointed = true; job->resumed = false;
+                }
+                job->step = JOB_CLOSE_OUTPUT;
+            }
+            break;
+        }
         case JOB_TEMP_METADATA: {
             FsTimes times = entry_times(&job->entry);
             failure = job->temporary.path;
             result = storage_set_metadata(&job->temporary, job->entry.attributes & ~1u, &times);
-            if (result == FS_OK) job->step = JOB_PUBLISH;
+            if (result == FS_OK) job->step = job->overwrite ? JOB_BACKUP : JOB_PUBLISH;
+            break;
+        }
+        case JOB_BACKUP: {
+            FsEntry current;
+            const FsEntry *target = &job->candidate;
+            failure = job->status.destination.path;
+            result = storage_stat(&job->status.destination, &current);
+            if (result != FS_OK) break;
+            if (current.is_directory || current.attributes != target->attributes ||
+                current.size != target->size || current.date != target->date || current.time != target->time ||
+                strcmp(current.name, target->name) || !same_identity(&current, target)) {
+                result = FS_EXISTS; break;
+            }
+            result = storage_rename(&job->status.destination, &job->canonical); revisions(job);
+            if (result == FS_OK) {
+                job->backed_up = true;
+                strcpy(job->status.backup_path, job->canonical.path);
+                job->step = job->direct ? JOB_RENAME : JOB_PUBLISH;
+            } else if (result == FS_IO_ERROR || result == FS_NO_DEVICE)
+                strcpy(job->status.backup_path, job->canonical.path);
             break;
         }
         case JOB_PUBLISH:
             failure = job->status.destination.path;
             result = storage_rename(&job->temporary, &job->status.destination); revisions(job);
             if (result == FS_OK) {
-                job->temp_exists = false; job->status.temporary_path[0] = 0;
-                ++job->status.copied; job->step = JOB_ATTRIBUTES;
-            } else if (result == FS_EXISTS) {
-                conflict(job); job->resume_step = JOB_PUBLISH; result = FS_OK;
+                job->published = true; job->temp_exists = false;
+                job->status.temporary_path[0] = 0;
+                job->step = JOB_ATTRIBUTES;
             }
             break;
         case JOB_ATTRIBUTES: {
             FsTimes times = entry_times(&job->entry);
             failure = job->status.destination.path;
             result = storage_set_metadata(&job->status.destination, job->entry.attributes, &times);
-            if (result == FS_OK) { job->status.phase = FILE_COPYING; next_item(job); }
+            if (result == FS_OK) { ++job->status.copied; published(job); }
             break;
         }
-        case JOB_SKIP_TEMP:
-            failure = job->temporary.path;
-            result = storage_unlink(&job->temporary); revisions(job);
-            if (result == FS_OK) {
-                job->temp_exists = false; job->status.temporary_path[0] = 0;
-                next_item(job);
-            }
-            break;
         case JOB_RENAME:
             failure = job->status.destination.path;
             result = storage_rename(&job->status.source, &job->status.destination); revisions(job);
-            if (result == FS_EXISTS) { conflict(job); result = FS_OK; }
+            if (result == FS_EXISTS && !job->backed_up) { job->step = JOB_TARGET; result = FS_OK; }
             else if (result == FS_OK) {
-                job->status.copied = job->status.items_total; job->status.deleted = job->status.items_total;
-                finish(job, FS_OK);
+                job->status.copied = job->status.items_total;
+                job->status.deleted = job->status.items_total;
+                published(job);
+            }
+            break;
+        case JOB_DROP_BACKUP:
+            failure = job->canonical.path;
+            result = storage_unlink(&job->canonical); revisions(job);
+            if (result == FS_OK) {
+                job->backed_up = false; job->status.backup_path[0] = 0;
+                published(job);
             }
             break;
         case JOB_CASE_TEMP: {
@@ -561,7 +837,7 @@ void fileops_step(FileJob *job) {
             }
             finish(job, job->status.result); return;
         case JOB_CLEAN_SYNC:
-            if (job->output && job->cleanup_healthy) {
+            if (job->output && !job->verifying && job->cleanup_healthy) {
                 result = storage_sync(job->output);
                 if (result != FS_OK) { job->cleanup_healthy = false; fail_at(job, result, job->temporary.path); }
             }
@@ -579,7 +855,25 @@ void fileops_step(FileJob *job) {
             }
             job->step = JOB_CLEAN_TEMP; return;
         case JOB_CLEAN_TEMP:
-            if (job->temp_exists && job->cleanup_healthy) {
+            if (storage_revision(job->status.destination.kind) != job->revision[job->status.destination.kind])
+                job->cleanup_healthy = false;
+            if (job->restore_published && job->cleanup_healthy) {
+                result = storage_rename(&job->status.destination, &job->temporary); revisions(job);
+                if (result == FS_OK) {
+                    job->published = false;
+                    strcpy(job->status.temporary_path, job->temporary.path);
+                }
+            }
+            if (job->backed_up && job->cleanup_healthy && !job->published) {
+                result = storage_rename(&job->canonical, &job->status.destination); revisions(job);
+                if (result == FS_OK) {
+                    job->backed_up = false;
+                    job->status.backup_path[0] = 0;
+                } else fail_at(job, result, job->canonical.path);
+            }
+            if (job->temp_exists && job->cleanup_healthy &&
+                (job->status.result == FS_CANCELLED || !job->checkpointed) &&
+                job->status.result != FS_IO_ERROR && job->status.result != FS_NO_DEVICE) {
                 result = storage_unlink(&job->temporary); revisions(job);
                 if (result == FS_OK || result == FS_NOT_FOUND) {
                     job->temp_exists = false; job->status.temporary_path[0] = 0;
@@ -602,5 +896,9 @@ void fileops_destroy(FileJob *job) {
         while (job->status.phase != FILE_RESULT) fileops_step(job);
     }
     storage_closedir(job->dir);
+    while (job->renames) {
+        JobRename *item = job->renames;
+        job->renames = item->next; free(item);
+    }
     free(job->buffer); free(job->frames); free(job);
 }

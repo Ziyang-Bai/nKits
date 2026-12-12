@@ -1,4 +1,5 @@
 #include "fs.h"
+#include "bot.h"
 #include "ff.h"
 #include "diskio.h"
 
@@ -23,6 +24,12 @@ static BlockDevice device;
 static FATFS volume;
 static FILINFO info;
 static uint8_t sector0[FF_MAX_SS];
+/* f_getfree requests one sector at a time; batch only its sequential reads. */
+static struct {
+    uint8_t *data;
+    uint32_t first, count;
+    uint64_t end;
+} scan;
 static uint32_t generation;
 static uint64_t epoch, revision;
 static uint64_t first_sector, end_sector;
@@ -108,7 +115,19 @@ DRESULT disk_read(BYTE pdrv, BYTE *buf, LBA_t lba, UINT count) {
         io_result = FS_IO_ERROR;
         return RES_ERROR;
     }
-    result = device.read(device.ctx, lba, count, buf);
+    if (scan.data && count == 1 && lba < scan.end) {
+        if (lba - scan.first >= scan.count) {
+            uint32_t batch = BOT_TRANSFER_LIMIT / device.sector_size;
+            if (batch > scan.end - lba) batch = scan.end - lba;
+            result = device.read(device.ctx, lba, batch, scan.data);
+            if (result == MSC_OK) {
+                scan.first = lba;
+                scan.count = batch;
+            }
+        } else result = MSC_OK;
+        if (result == MSC_OK)
+            memcpy(buf, scan.data + (lba - scan.first) * device.sector_size, device.sector_size);
+    } else result = device.read(device.ctx, lba, count, buf);
     if (!disk_present()) return RES_NOTRDY;
     io_result = msc_result(result);
     if (result == MSC_NO_DEVICE) invalidated = true;
@@ -336,6 +355,8 @@ static FsResult mount_partition(BYTE part, uint64_t start, uint64_t count) {
     if (volume.volbase != start ||
         volume.fs_type != (exfat ? FS_EXFAT : FS_FAT32)) return FS_UNSUPPORTED;
     volume_info.writable = !volume_readonly && device.write && device.sync;
+    /* Until f_getfree scans the FAT, the first write must invalidate the old FSInfo count. */
+    if (!exfat && volume_info.writable) volume.fsi_flag |= 1;
     volume_info.max_path_bytes = 4095;
     volume_info.max_name_bytes = 765;
     volume_info.max_name_units = 255;
@@ -392,6 +413,115 @@ FsResult fs_volume_info(FsVolumeInfo *out) {
     if (!out) return FS_INVALID_ARGUMENT;
     if (!mounted || !disk_present()) return FS_NO_DEVICE;
     *out = volume_info;
+    return FS_OK;
+}
+
+FsResult fs_space(uint64_t *total, uint64_t *available) {
+    FATFS *fs;
+    DWORD free_clusters;
+    uint64_t cluster_bytes;
+    FsResult result;
+    if (!total || !available) return FS_INVALID_ARGUMENT;
+    if (!mounted || !disk_present()) return FS_NO_DEVICE;
+    io_result = FS_OK;
+    if (volume.free_clst > volume.n_fatent - 2) {
+        uint64_t bytes = volume.fs_type == FS_EXFAT ? (volume.n_fatent - 2u + 7ull) / 8 :
+                                                     (uint64_t)volume.n_fatent * 4;
+        scan.end = (volume.fs_type == FS_EXFAT ? volume.bitbase : volume.fatbase) +
+                   (bytes + volume.ssize - 1) / volume.ssize;
+        if (scan.end > end_sector) return FS_IO_ERROR;
+        scan.count = 0;
+        scan.data = malloc(BOT_TRANSFER_LIMIT);
+        if (!scan.data) return FS_NO_MEMORY;
+    }
+    result = fs_result(f_getfree("0:", &free_clusters, &fs));
+    free(scan.data);
+    scan.data = NULL;
+    if (result != FS_OK) return result;
+    cluster_bytes = (uint64_t)fs->csize * fs->ssize;
+    *total = (fs->n_fatent - 2) * cluster_bytes;
+    *available = free_clusters * cluster_bytes;
+    return FS_OK;
+}
+
+static FsResult check_mirror(bool exfat) {
+    uint32_t first = exfat ? volume.volbase : volume.fatbase;
+    uint32_t sectors = exfat ? 12 : volume.fsize;
+    if (!exfat && volume.n_fats == 1) return FS_OK;
+    uint32_t batch = BOT_TRANSFER_LIMIT / device.sector_size;
+    if (batch > sectors) batch = sectors;
+    uint8_t *data = malloc(2 * batch * device.sector_size);
+    if (!data) return FS_NO_MEMORY;
+    uint8_t *mirror = data + batch * device.sector_size;
+    FsResult result = FS_OK;
+    for (uint32_t i = 0; i < sectors; i += batch) {
+        uint32_t count = sectors - i < batch ? sectors - i : batch;
+        if (disk_read(0, data, first + i, count) != RES_OK ||
+            disk_read(0, mirror, first + sectors + i, count) != RES_OK) {
+            result = io_result;
+            break;
+        }
+        if (exfat && !i) {
+            /* VolumeFlags and PercentInUse are live only in the main boot sector. */
+            mirror[106] = data[106];
+            mirror[107] = data[107];
+            mirror[112] = data[112];
+        }
+        if (memcmp(data, mirror, count * device.sector_size)) {
+            result = FS_IO_ERROR;
+            break;
+        }
+    }
+    free(data);
+    return result;
+}
+
+FsResult fs_check_usage(bool *stale, FsBackup backup) {
+    uint64_t total, available;
+    uint8_t scratch[FF_MAX_SS];
+    uint32_t sector, count;
+    bool exfat = volume_info.format == FS_FORMAT_EXFAT;
+    *stale = false;
+    if (!mounted || !disk_present()) return FS_NO_DEVICE;
+    if (volume.wflag) return FS_BUSY;
+    if (volume_readonly) return FS_WRITE_PROTECTED;
+    if (backup && !volume_info.writable) return FS_WRITE_PROTECTED;
+    FsResult result = check_mirror(exfat);
+    if (result != FS_OK) return result;
+    volume.free_clst = UINT32_MAX;
+    result = fs_space(&total, &available);
+    if (result != FS_OK) return result;
+    sector = volume.volbase;
+    if (disk_read(0, sector0, sector, 1) != RES_OK) return io_result;
+    if (exfat) {
+        count = (total - available) * 100 / total;
+        if (sector0[112] == 0xff || sector0[112] == count) return FS_OK;
+    } else {
+        if (sector0[48] != 1 || sector0[49] || volume.fatbase <= sector + 1 ||
+            (sector0[40] & 0x80) || (sector0[50] == 1 && !sector0[51]))
+            return FS_UNSUPPORTED;
+        if (disk_read(0, sector0, ++sector, 1) != RES_OK) return io_result;
+        if (read32(sector0) != 0x41615252 || read32(sector0 + 484) != 0x61417272 ||
+            read32(sector0 + 508) != 0xaa550000) return FS_IO_ERROR;
+        count = volume.free_clst;
+        if (read32(sector0 + 488) == UINT32_MAX || read32(sector0 + 488) == count)
+            return FS_OK;
+    }
+    *stale = true;
+    if (!backup) return FS_OK;
+    result = backup(sector, sector0, device.sector_size);
+    if (result != FS_OK) return result;
+    if (disk_read(0, scratch, sector, 1) != RES_OK) return io_result;
+    if (memcmp(sector0, scratch, device.sector_size)) return FS_BUSY;
+    if (volume.winsect == sector) volume.winsect = (LBA_t)-1;
+    if (exfat) sector0[112] = (uint8_t)count;
+    else for (unsigned i = 0; i < 4; ++i) sector0[488 + i] = (uint8_t)(count >> (8 * i));
+    if (disk_write(0, sector0, sector, 1) != RES_OK ||
+        disk_ioctl(0, CTRL_SYNC, NULL) != RES_OK ||
+        disk_read(0, scratch, sector, 1) != RES_OK) return io_result;
+    if (memcmp(sector0, scratch, device.sector_size)) return FS_IO_ERROR;
+    *stale = false;
+    ++revision;
     return FS_OK;
 }
 

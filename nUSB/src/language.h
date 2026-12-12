@@ -10,7 +10,10 @@ typedef enum Language {
     LANGUAGE_COUNT
 } Language;
 
-/* Missing/invalid settings default to English. NULL, empty or >=260-byte paths
+enum { LANGUAGE_HELP_COUNT = 53 };
+extern const char *const language_help[LANGUAGE_HELP_COUNT][3];
+
+/* Missing/invalid settings follow the OS language. NULL, empty or >=260-byte paths
    disable persistence; selecting a language still changes the current UI. */
 void language_init(const char *settings_path);
 Language language_current(void);

@@ -15,10 +15,14 @@
 static bool keys[TEST_KEY_COUNT];
 bool (isKeyPressed)(const t_key *key) { return keys[key->id]; }
 
-static void expect(InputAction action, uint32_t character) {
-    InputEvent result = input_read();
+static void expect_in(InputMode mode, InputAction action, uint32_t character) {
+    InputEvent result = input_poll(mode);
     CHECK(result.action == action);
     CHECK(result.character == character);
+}
+
+static void expect(InputAction action, uint32_t character) {
+    expect_in(INPUT_BROWSE, action, character);
 }
 
 static void release(void) {
@@ -51,7 +55,9 @@ static void test_actions(void) {
         {&KEY_NSPIRE_HOME, true, false, INPUT_HOME},
         {&KEY_NSPIRE_DEL, false, false, INPUT_DELETE},
         {&KEY_NSPIRE_DEL, true, false, INPUT_BACKSPACE},
-        {&KEY_NSPIRE_CAT, false, false, INPUT_CATALOG}
+        {&KEY_NSPIRE_CAT, false, false, INPUT_CATALOG},
+        {&KEY_NSPIRE_TAB, false, false, INPUT_TAB},
+        {&KEY_NSPIRE_FLAG, false, false, INPUT_IME_NEXT}
     };
     size_t i;
     unsigned held;
@@ -62,6 +68,16 @@ static void test_actions(void) {
         keys[cases[i].key->id] = true;
         expect(cases[i].action, 0);
         for (held = 0; held < 1000; ++held) expect(INPUT_NONE, 0);
+        bool arrow = cases[i].action == INPUT_UP || cases[i].action == INPUT_DOWN ||
+            cases[i].action == INPUT_LEFT || cases[i].action == INPUT_RIGHT ||
+            cases[i].action == INPUT_PAGE_UP || cases[i].action == INPUT_PAGE_DOWN;
+        input_advance(32768 / 4);
+        expect(INPUT_NONE, 0);
+        input_advance(32768 / 4);
+        expect(arrow ? cases[i].action : INPUT_NONE, 0);
+        expect(INPUT_NONE, 0);
+        input_advance(32768 / 8);
+        expect(arrow ? cases[i].action : INPUT_NONE, 0);
         release();
     }
 }
@@ -109,6 +125,7 @@ static void test_characters(void) {
         release();
         keys[cases[i].key->id] = true;
         expect(INPUT_CHARACTER, cases[i].normal);
+        input_advance(32768);
         for (held = 0; held < 1000; ++held) expect(INPUT_NONE, 0);
         keys[KEY_NSPIRE_SHIFT.id] = true;
         expect(INPUT_NONE, 0);
@@ -118,7 +135,120 @@ static void test_characters(void) {
         expect(INPUT_CHARACTER, cases[i].shifted);
         expect(INPUT_NONE, 0);
         release();
+
+        keys[cases[i].key->id] = true;
+        expect_in(INPUT_EDIT, INPUT_CHARACTER, cases[i].normal);
+        input_advance(32768);
+        expect_in(INPUT_EDIT, INPUT_NONE, 0);
+        release();
+        keys[KEY_NSPIRE_SHIFT.id] = true;
+        keys[cases[i].key->id] = true;
+        expect_in(INPUT_COMPOSING, INPUT_CHARACTER, cases[i].shifted);
+        input_advance(32768);
+        expect_in(INPUT_COMPOSING, INPUT_NONE, 0);
+        release();
     }
+}
+
+static void test_repeat(void) {
+    release();
+    keys[KEY_NSPIRE_DOWN.id] = true;
+    expect(INPUT_DOWN, 0);
+    input_advance(UINT32_MAX);
+    expect(INPUT_DOWN, 0);
+    expect(INPUT_NONE, 0);
+    input_advance(32768);
+    keys[KEY_NSPIRE_ENTER.id] = true;
+    expect(INPUT_ENTER, 0);
+    keys[KEY_NSPIRE_ENTER.id] = false;
+    input_advance(32768);
+    expect(INPUT_NONE, 0);
+    release();
+
+    keys[KEY_NSPIRE_RIGHT.id] = true;
+    expect(INPUT_RIGHT, 0);
+    input_advance(32768);
+    keys[KEY_NSPIRE_CTRL.id] = true;
+    expect(INPUT_NONE, 0);
+    keys[KEY_NSPIRE_CTRL.id] = false;
+    expect(INPUT_NONE, 0);
+    keys[KEY_NSPIRE_RIGHT.id] = false;
+    keys[KEY_NSPIRE_LEFT.id] = true;
+    expect(INPUT_LEFT, 0);
+    input_advance(32768 / 8);
+    expect(INPUT_NONE, 0);
+    input_advance(32768);
+    keys[KEY_NSPIRE_A.id] = true;
+    expect(INPUT_CHARACTER, 'a');
+    keys[KEY_NSPIRE_A.id] = false;
+    expect(INPUT_NONE, 0);
+    release();
+
+    keys[KEY_NSPIRE_UP.id] = true;
+    expect(INPUT_UP, 0);
+    input_advance(32768);
+    release();
+    keys[KEY_NSPIRE_UP.id] = true;
+    expect(INPUT_UP, 0);
+    input_advance(32768 / 8);
+    expect(INPUT_NONE, 0);
+    keys[KEY_NSPIRE_SHIFT.id] = true;
+    input_advance(32768);
+    expect(INPUT_NONE, 0);
+    release();
+}
+
+static void test_edit_repeat(void) {
+    release();
+    for (unsigned control = 0; control < 2; ++control) {
+        InputAction action = control ? INPUT_BACKSPACE : INPUT_DELETE;
+        keys[KEY_NSPIRE_CTRL.id] = control;
+        keys[KEY_NSPIRE_DEL.id] = true;
+        expect_in(INPUT_EDIT, action, 0);
+        input_advance(400u * 32768u / 1000u - 1);
+        for (unsigned i = 0; i < 1000; ++i) expect_in(INPUT_EDIT, INPUT_NONE, 0);
+        input_advance(1);
+        expect_in(INPUT_EDIT, action, 0);
+        input_advance(80u * 32768u / 1000u - 1);
+        expect_in(INPUT_EDIT, INPUT_NONE, 0);
+        input_advance(1);
+        expect_in(INPUT_EDIT, action, 0);
+        keys[KEY_NSPIRE_CTRL.id] = !control;
+        input_advance(32768);
+        expect_in(INPUT_EDIT, INPUT_NONE, 0);
+        release();
+    }
+
+    keys[KEY_NSPIRE_DEL.id] = true;
+    expect_in(INPUT_EDIT, INPUT_DELETE, 0);
+    input_advance(32768);
+    expect(INPUT_NONE, 0);
+    expect_in(INPUT_EDIT, INPUT_NONE, 0);
+    release();
+
+    keys[KEY_NSPIRE_N.id] = true;
+    expect_in(INPUT_EDIT, INPUT_CHARACTER, 'n');
+    input_advance(32768);
+    expect_in(INPUT_COMPOSING, INPUT_NONE, 0);
+    release();
+    keys[KEY_NSPIRE_DEL.id] = true;
+    expect_in(INPUT_COMPOSING, INPUT_DELETE, 0);
+    input_advance(32768);
+    expect_in(INPUT_COMPOSING, INPUT_DELETE, 0);
+    input_advance(32768);
+    expect_in(INPUT_EDIT, INPUT_NONE, 0);
+    release();
+
+    keys[KEY_NSPIRE_1.id] = true;
+    expect_in(INPUT_COMPOSING, INPUT_CHARACTER, '1');
+    input_advance(32768);
+    expect_in(INPUT_EDIT, INPUT_NONE, 0);
+    release();
+    keys[KEY_NSPIRE_SPACE.id] = true;
+    expect_in(INPUT_COMPOSING, INPUT_CHARACTER, ' ');
+    input_advance(32768);
+    expect_in(INPUT_EDIT, INPUT_NONE, 0);
+    release();
 }
 
 static void test_edges(void) {
@@ -194,6 +324,8 @@ int main(void) {
     expect(INPUT_NONE, 0);
     test_actions();
     test_characters();
+    test_repeat();
+    test_edit_repeat();
     test_edges();
     puts("input tests passed");
     return 0;

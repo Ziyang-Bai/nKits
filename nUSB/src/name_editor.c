@@ -73,9 +73,48 @@ static size_t previous(const char *text, size_t cursor) {
     return cursor;
 }
 
+static bool insert_bytes(NameEditor *editor, const void *bytes, size_t count, size_t units) {
+    size_t length = strlen(editor->text);
+    if (count > NAME_BYTES - length || units > NAME_UNITS - name_editor_units(editor)) {
+        strcpy(editor->error, "Name exceeds 255 UTF-16 units or 765 bytes");
+        return false;
+    }
+    memmove(editor->text + editor->cursor + count, editor->text + editor->cursor,
+            length - editor->cursor + 1);
+    memcpy(editor->text + editor->cursor, bytes, count);
+    editor->cursor += count;
+    return true;
+}
+
+bool name_editor_commit(NameEditor *editor, const char *text, size_t length) {
+    size_t offset = 0, count, units = 0;
+    uint32_t scalar;
+    editor->error[0] = '\0';
+    while (offset < length) {
+        const char *p = text + offset;
+        char tail[4] = {0};
+        /* text_next expects a terminator, but the host receives a byte span. */
+        if (length - offset < sizeof(tail)) {
+            memcpy(tail, p, length - offset);
+            p = tail;
+        }
+        if (!decode(p, &count, &scalar) || !count) {
+            strcpy(editor->error, "Invalid UTF-8 or name too long");
+            return false;
+        }
+        if (forbidden(scalar)) {
+            strcpy(editor->error, "Character not allowed in a filename");
+            return false;
+        }
+        offset += count;
+        units += scalar > 0xffff ? 2 : 1;
+    }
+    return insert_bytes(editor, text, length, units);
+}
+
 static bool insert(NameEditor *editor, uint32_t scalar) {
     unsigned char bytes[4];
-    size_t count, length = strlen(editor->text);
+    size_t count;
     if (!scalar || scalar > 0x10ffff || (scalar >= 0xd800 && scalar <= 0xdfff)) {
         strcpy(editor->error, "Invalid Unicode scalar");
         return false;
@@ -103,16 +142,7 @@ static bool insert(NameEditor *editor, uint32_t scalar) {
         bytes[3] = 0x80 | (scalar & 0x3f);
         count = 4;
     }
-    if (length + count > NAME_BYTES ||
-        name_editor_units(editor) + (scalar > 0xffff ? 2 : 1) > NAME_UNITS) {
-        strcpy(editor->error, "Name exceeds 255 UTF-16 units or 765 bytes");
-        return false;
-    }
-    memmove(editor->text + editor->cursor + count, editor->text + editor->cursor,
-            length - editor->cursor + 1);
-    memcpy(editor->text + editor->cursor, bytes, count);
-    editor->cursor += count;
-    return true;
+    return insert_bytes(editor, bytes, count, scalar > 0xffff ? 2 : 1);
 }
 
 static bool valid_name(NameEditor *editor) {

@@ -57,10 +57,13 @@ static MscResult protocol_error(Bot *bot) {
     return result == MSC_OK ? MSC_PROTOCOL_ERROR : result;
 }
 
+static const uint8_t eject[6] = {0x1b, 0, 0, 0, 2, 0};
+
 static bool supported_cdb(const Bot *bot, const uint8_t *cdb,
                           uint8_t cdb_len, uint32_t len) {
     switch (cdb[0]) {
         case 0x00: return cdb_len == 6 && len == 0;
+        case 0x1b: return cdb_len == sizeof(eject) && !len && !memcmp(cdb, eject, sizeof(eject));
         case 0x03:
         case 0x12:
         case 0x1a: return cdb_len == 6 && len != 0;
@@ -367,4 +370,22 @@ MscResult bot_sync(Bot *bot) {
     result = cache_disabled(bot);
     if (result == MSC_OK) bot->sync_optional = true;
     return result;
+}
+
+MscResult bot_eject(Bot *bot) {
+    MscResult result = bot_sync(bot);
+    if (result != MSC_OK) return result;
+    result = bot_exec(bot, eject, sizeof(eject), NULL, 0);
+    if (result == MSC_COMMAND_FAILED) {
+        BotSense sense;
+        result = bot_sense(bot, &sense);
+        if (result != MSC_OK) return result;
+        /* Flash drives may lack START STOP UNIT or its LoEj bit. The cache
+           is already safe; the host can still withdraw the logical disk. */
+        if (sense.key != 5 || (sense.asc != 0x20 && sense.asc != 0x24) || sense.ascq)
+            return sense_result(&sense);
+    } else if (result != MSC_OK) return result;
+    bot->sector_size = 0;
+    bot->sector_count = 0;
+    return MSC_OK;
 }
