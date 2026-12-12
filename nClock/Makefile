@@ -38,6 +38,7 @@ build/resident_build.h: ../common/build_id.py FORCE
 		Makefile $(wildcard src/*.c src/*.h) ../common/resident.c ../common/resident.h \
 		../common/resident_gate.S ../common/explorer.c ../common/explorer.h \
 		../common/explorer_gate.S ../common/ui.c ../common/ui.h ../common/language.h \
+		../common/information.h ../common/repeat.h \
 		../common/draw.c ../common/draw.h ../common/config_path.c ../common/config_path.h \
 		../common/browser.c ../common/browser.h ../version.h
 

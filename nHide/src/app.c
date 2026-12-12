@@ -17,6 +17,19 @@ typedef struct {
 static Hide state;
 static const char title[] = "nHide";
 
+static const char *const help[][3] = {
+    {"Hold =\tOpen My Documents", "按住 =\t打开“我的文档”", "Maintenir =\tOuvrir Mes classeurs"},
+    {"Hide files\tCut and paste", "隐藏文件\t使用剪切和粘贴", "Cacher les fichiers\tCouper et coller"},
+    {"Destination\tYour own folder", "目标位置\t自己创建的文件夹", "Destination\tVotre dossier personnel"},
+    {"Destination\tOutside /documents", "目标位置\t须位于 /documents 外", "Destination\tHors de /documents"},
+    {"Restore files\tMove them back", "恢复文件\t将文件移回原处", "Restaurer\tRemettre les fichiers"},
+    {"System folders\tLeave unchanged", "系统文件夹\t请保持原样", "Dossiers système\tNe pas modifier"},
+    {"Before removal\tRestore hidden files", "移除 nHide 前\t先恢复隐藏文件", "Avant de retirer nHide\tRestaurer les fichiers"},
+    {"nProtect enabled\tAlso hold its secret keys", "启用 nProtect 时\t也须按住其秘密组合键", "nProtect actif\tMaintenir aussi ses touches"},
+    {"Exit\tRoot access stays active", "退出界面\t根目录入口仍然生效", "Quitter\tAccès racine toujours actif"},
+    {"Inspired by\tExcale's nHide", "功能参考\tExcale 的 nHide", "D'après\tnHide d'Excale"}
+};
+
 static ResidentExplore explore(void *data) {
     const Hide *hide = data;
     return hide->enabled && resident_key_down(&KEY_NSPIRE_EQU) ?
@@ -56,7 +69,7 @@ static void menu(Hide *hide) {
         ui_text("Root-access settings", "根目录入口设置", "Réglages d'accès racine"),
         ui_text("Help", "帮助", "Aide"),
         ui_text("About", "关于", "À propos"),
-        ui_text("Back", "返回", "Retour")
+        ui_text("Exit", "退出", "Quitter")
     };
     if (!ui_canvas_open(&canvas)) {
         show_msgbox(title, ui_text("Cannot open menu.", "无法打开菜单。", "Menu indisponible."));
@@ -66,30 +79,11 @@ static void menu(Hide *hide) {
         selected = ui_menu(&canvas, title, items, 4, selected);
         if (selected < 0 || selected == 3) break;
         if (selected == 0) configure(hide);
-        else if (selected == 1) ui_message(title, ui_text(
-            "Hold = when opening My Documents.\n"
-            "Hide: cut/paste into your folder outside /documents.\n"
-            "Restore: move files back.\n"
-            "Leave system folders unchanged.\n"
-            "Restore files before removing nHide.\n"
-            "Also hold nProtect's keys when enabled.",
-            "按住 = 打开“我的文档”。\n"
-            "隐藏：剪切到 /documents 外的自建文件夹。\n"
-            "恢复：将文件移回原处。\n"
-            "请保持系统文件夹原样。\n"
-            "移除 nHide 前先恢复文件。\n"
-            "启用 nProtect 时也须按住其密钥。",
-            "Maintenir = à l'ouverture de Mes classeurs.\n"
-            "Cacher : déplacer hors de /documents.\n"
-            "Restaurer : remettre les fichiers.\n"
-            "Garder les dossiers système intacts.\n"
-            "Restaurer avant de retirer nHide.\n"
-            "Maintenir aussi les touches de nProtect."));
-        else if (selected == 2) ui_about(title, ui_text(
-            "Behavior inspired by Excale's nHide.",
-            "功能参考 Excale 的 nHide。",
-            "Fonctions d'après nHide d'Excale."),
-            "GPL-3.0-or-later");
+        else ui_information(title, ui_text(
+            "Root access for moving hidden files.",
+            "访问根目录以移动隐藏文件。",
+            "Accès racine pour déplacer les fichiers cachés."),
+            help, sizeof(help) / sizeof(*help), "GPL-3.0-or-later", selected == 2);
     }
     ui_canvas_close(&canvas);
 }

@@ -8,11 +8,11 @@
 #include <string.h>
 
 #define ROOT_MAGIC 0x6e4b5253u
-#define ROOT_ABI 11u
+#define ROOT_ABI 12u
 #define WAKE_MAGIC 0x6e4b574bu
 #define RAM_START 0x10000000u
 #define RAM_END 0x14000000u
-#define RESIDENT_SLOTS 6u
+#define RESIDENT_SLOTS 8u
 
 typedef struct {
     uint32_t id;

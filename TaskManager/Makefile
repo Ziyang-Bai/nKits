@@ -49,8 +49,16 @@ build/test_tasks: tests/test_tasks.c src/tasks.c src/tasks.h
 	mkdir -p build
 	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -Isrc tests/test_tasks.c src/tasks.c -o $@
 
-host-test: build/test_tasks
+build/test_ui: tests/test_ui.c src/ui.c src/tasks.c src/tasks.h ../common/repeat.h ../common/ui.h \
+		../common/draw.h ../common/information.h ../common/language.h ../common/tests/canvas/keys.h \
+		../common/tests/canvas/libndls.h ../common/tests/canvas/ngc.h Makefile
+	mkdir -p build
+	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -ffunction-sections -fdata-sections -Isrc -I.. \
+		-I../common/tests/canvas tests/test_ui.c src/tasks.c -Wl,--gc-sections -o $@
+
+host-test: build/test_tasks build/test_ui
 	./build/test_tasks
+	./build/test_ui
 
 build/test_interrupts.elf: tests/test_interrupts.c src/tasks.h build/src/native.o build/src/tasks.o build/common/ui.o build/common/draw.o
 	$(GCC) $(CPPFLAGS) $(CFLAGS) -c $< -o build/test_interrupts.o

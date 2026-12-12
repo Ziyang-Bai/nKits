@@ -16,24 +16,24 @@
 
 static const char *buffer_error(const TextBuffer *buffer) {
     static const ErrorText messages[] = {
-        {"text offset is outside buffer", "文本偏移超出缓冲区范围"},
-        {"text buffer size overflow", "文本缓冲区大小溢出"},
-        {"not enough memory to grow text", "扩展文本的内存不足"},
-        {"file read failed", "读取文件失败"},
-        {"unknown text encoding", "未知文本编码"},
-        {"cannot determine supported file size", "无法获取受支持的文件大小"},
-        {"not enough memory to open file", "打开文件的内存不足"},
-        {"file close failed: ", "关闭文件失败："},
-        {"choose an output encoding", "请选择输出编码"},
-        {"delete range is outside text", "删除范围超出文本"},
-        {"backup already exists: ", "备份已存在："},
-        {"temporary file write failed: ", "写入临时文件失败："},
-        {"temporary file flush/close failed: ", "临时文件刷新或关闭失败："},
+        {"text offset is outside buffer", "文本偏移超出缓冲区范围", "décalage de texte hors du tampon"},
+        {"text buffer size overflow", "文本缓冲区大小溢出", "taille du tampon de texte dépassée"},
+        {"not enough memory to grow text", "扩展文本的内存不足", "mémoire insuffisante pour agrandir le texte"},
+        {"file read failed", "读取文件失败", "lecture du fichier impossible"},
+        {"unknown text encoding", "未知文本编码", "encodage de texte inconnu"},
+        {"cannot determine supported file size", "无法获取受支持的文件大小", "impossible de déterminer la taille de fichier prise en charge"},
+        {"not enough memory to open file", "打开文件的内存不足", "mémoire insuffisante pour ouvrir le fichier"},
+        {"file close failed: ", "关闭文件失败：", "fermeture du fichier impossible : "},
+        {"choose an output encoding", "请选择输出编码", "choisir un encodage de sortie"},
+        {"delete range is outside text", "删除范围超出文本", "plage à supprimer hors du texte"},
+        {"backup already exists: ", "备份已存在：", "la sauvegarde existe déjà : "},
+        {"temporary file write failed: ", "写入临时文件失败：", "écriture du fichier temporaire impossible : "},
+        {"temporary file flush/close failed: ", "临时文件刷新或关闭失败：", "vidage ou fermeture du fichier temporaire impossible : "},
     };
     static const ErrorText operations[] = {
-        {"backup ", "备份："},
-        {"install ", "安装新文件："},
-        {"restore ", "恢复原文件："},
+        {"backup ", "备份：", "sauvegarde : "},
+        {"install ", "安装新文件：", "installation du nouveau fichier : "},
+        {"restore ", "恢复原文件：", "restauration du fichier original : "},
     };
     static char text[3 * NEDIT_ERROR_MAX];
     const char *error = text_buffer_error(buffer);

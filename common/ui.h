@@ -2,7 +2,7 @@
 #define NKITS_UI_H
 
 #include "draw.h"
-#include "language.h"
+#include "information.h"
 #include <ngc.h>
 #include <stdbool.h>
 #include <stdint.h>
@@ -95,7 +95,12 @@ bool ui_input_u16(const char *title, const char *label, const uint16_t *initial,
 bool ui_form(const char *title, UiField *fields, unsigned count);
 
 int ui_menu(UiCanvas *canvas, const char *heading, const char *const *items, unsigned count, unsigned selected);
-void ui_about(const char *program, const char *credits, const char *license);
+void ui_information_draw(Gc gc, UiLanguage language, const char *program,
+                         const char *description, const char *const help[][3],
+                         unsigned count, const char *license, unsigned page);
+void ui_information(const char *program, const char *description,
+                    const char *const help[][3], unsigned count,
+                    const char *license, bool about);
 
 bool ui_canvas_open(UiCanvas *canvas);
 void ui_canvas_close(UiCanvas *canvas);

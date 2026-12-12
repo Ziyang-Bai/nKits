@@ -5,7 +5,7 @@
 #include "image.h"
 #include "common/ui.h"
 #include "common/config_path.h"
-#include "version.h"
+#include "common/repeat.h"
 
 #include <dirent.h>
 #include <errno.h>
@@ -171,6 +171,7 @@ static void present(App *app) {
 
 static void page(App *app, const char *heading, const char *const *lines, unsigned count) {
     unsigned first = 0;
+    KeyRepeat repeat = {0};
     wait_no_key_pressed();
     for (;;) {
         int y = UI_LIST_Y;
@@ -196,19 +197,14 @@ static void page(App *app, const char *heading, const char *const *lines, unsign
             L("Up/Down: scroll Esc/Enter: back", "上下滚动 Esc/Enter 返回", "Haut/Bas : défiler Esc/Entrée : retour"));
         ui_canvas_end(&app->canvas);
         present(app);
-        for (;;) {
+        for (unsigned elapsed = 0; ; elapsed = 25) {
             if (isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_RET)) {
                 wait_no_key_pressed();
                 return;
             }
-            if (isKeyPressed(KEY_NSPIRE_DOWN) && more) {
-                ++first;
-                wait_no_key_pressed();
-                break;
-            }
-            if (isKeyPressed(KEY_NSPIRE_UP) && first) {
-                --first;
-                wait_no_key_pressed();
+            int step = isKeyPressed(KEY_NSPIRE_DOWN) && more ? 1 : isKeyPressed(KEY_NSPIRE_UP) && first ? -1 : 0;
+            if (key_repeat(&repeat, step, true, elapsed)) {
+                first += step;
                 break;
             }
             msleep(25);
@@ -221,40 +217,39 @@ static void notice(App *app, const char *message) {
     page(app, title, lines, 1);
 }
 
-static void help(App *app) {
-    const char *lines[] = {
-        L("Browser: arrows or 8/2 select; Enter/click opens; Esc/Left goes up. R reloads.",
-          "浏览：方向键或 8/2 选择；Enter/点击打开；Esc/左键返回上级；R 刷新。",
-          "Dossiers : flèches ou 8/2 ; Entrée/clic ouvre ; Échap/Gauche remonte ; R actualise."),
-        L("View: arrows or 1-9 pan; hold 5 or click for a page step. Slide the touchpad to drag.",
-          "看图：方向键或 1-9 平移；按住 5 或点击键整页移动；滑动触摸板拖动。",
-          "Image : flèches ou 1-9 déplacent ; maintenir 5 ou clic pour une page ; glisser sur le pavé."),
-        L("+/- or multiply/divide: zoom about the center. 0: fit; Enter: 1:1; F: fullscreen.",
-          "+/- 或乘除键：以中心缩放；0 适合屏幕；Enter 原始大小；F 全屏。",
-          "+/- ou multiplier/diviser : zoom centré ; 0 : ajuster ; Entrée : 1:1 ; F : plein écran."),
-        L("( / ): previous / next image in this folder. Esc: browser. Menu: actions, help and about.",
-          "( / )：本文件夹上一张/下一张；Esc 返回浏览；Menu 打开操作、帮助和关于。",
-          "( / ) : image précédente / suivante du dossier ; Échap : dossiers ; Menu : actions, aide et crédits."),
-        L("JPEG, PNG and BMP/DIB; normal names and .tns-wrapped names are supported. Last opened image is saved in nsee.cfg.tns.",
-          "支持 JPEG、PNG、BMP/DIB 及附加 .tns 的文件名。上次打开的图片保存在 nsee.cfg.tns。",
-          "JPEG, PNG et BMP/DIB, avec ou sans suffixe .tns. La dernière image est mémorisée dans nsee.cfg.tns.")
-    };
-    page(app, L("Help", "帮助", "Aide"), lines, sizeof(lines) / sizeof(*lines));
-}
+static const char *const help_lines[][3] = {
+    {"Browser\tFiles and folders", "文件浏览\t文件和文件夹", "Navigation\tFichiers et dossiers"},
+    {"Arrows / 8 / 2\tSelect item", "方向键 / 8 / 2\t选择项目", "Flèches / 8 / 2\tChoisir un élément"},
+    {"Enter / click\tOpen file or folder", "Enter / 点击\t打开文件或文件夹", "Entrée / clic\tOuvrir fichier ou dossier"},
+    {"Esc / Left\tParent folder / home", "Esc / 左\t上级目录／主页", "Échap / Gauche\tDossier parent / accueil"},
+    {"R\tReload current folder", "R\t刷新当前文件夹", "R\tActualiser le dossier"},
+    {"Image view\tMove and zoom", "看图\t移动和缩放", "Vue image\tDéplacement et zoom"},
+    {"Arrows / 1-9\tPan image", "方向键 / 1-9\t平移图片", "Flèches / 1-9\tDéplacer l'image"},
+    {"Hold 5 / click\tPan one page at a time", "按住 5 / 点击键\t整页移动", "Maintenir 5 / clic\tDéplacer d'une page"},
+    {"Touchpad slide\tDrag image", "滑动触摸板\t拖动图片", "Glisser sur le pavé\tDéplacer l'image"},
+    {"+ / -\tZoom", "+ / -\t缩放", "+ / -\tZoom"},
+    {"Multiply / divide\tZoom", "乘 / 除\t缩放", "Multiplier / diviser\tZoom"},
+    {"0\tFit to screen", "0\t适合屏幕", "0\tAjuster à l'écran"},
+    {"Enter\tActual size", "Enter\t原始大小", "Entrée\tTaille réelle"},
+    {"F\tToggle fullscreen", "F\t切换全屏", "F\tBasculer le plein écran"},
+    {"(\tPrevious image in folder", "(\t本目录上一张", "(\tImage précédente du dossier"},
+    {")\tNext image in folder", ")\t本目录下一张", ")\tImage suivante du dossier"},
+    {"Esc\tReturn to browser", "Esc\t返回浏览", "Échap\tRetour aux dossiers"},
+    {"Menu\tActions, help and about", "Menu\t操作、帮助和关于", "Menu\tActions, aide et crédits"},
+    {"Formats\tJPEG, PNG, BMP/DIB", "格式\tJPEG、PNG、BMP/DIB", "Formats\tJPEG, PNG, BMP/DIB"},
+    {"Filenames\tNormal names accepted", "文件名\t支持普通文件名", "Noms de fichiers\tNoms normaux acceptés"},
+    {".tns suffix\tAlso accepted", ".tns 后缀\t文件名可追加 .tns", "Suffixe .tns\tÉgalement accepté"},
+    {"Last opened image\tRemembered", "上次打开的图片\t自动记忆", "Dernière image ouverte\tMémorisée"},
+    {"Image viewer\tFrom mViewer CX", "看图功能\t源自 mViewer CX", "Affichage\tIssu de mViewer CX"},
+    {"Copyright\t(c) 2013-2019", "版权所有\t(c) 2013–2019", "Copyright\t(c) 2013-2019"},
+    {"Authors\tXavier Andréani", "作者\tXavier Andréani", "Auteurs\tXavier Andréani"},
+    {"Authors\tJayTe, Excale", "作者\tJayTe、Excale", "Auteurs\tJayTe, Excale"}
+};
 
-static void about(App *app) {
-    const char *lines[] = {
-        "nSee " NKITS_VERSION " (" NKITS_COMMIT ")",
-        NKITS_STAGE,
-        L("Original mViewer_CX 4.5.1", "原版 mViewer_CX 4.5.1", "Original mViewer_CX 4.5.1"),
-        "Copyright (c) 2013-2019 Xavier Andréani, JayTe, Excale",
-        L("nKits port: Copyright (c) 2026 Ziyang-Bai", "nKits 移植：Copyright (c) 2026 Ziyang-Bai", "nKits port: Copyright (c) 2026 Ziyang-Bai"),
-        "GPL v3",
-        L("This is free software, without any warranty. See LICENSE for the GNU General Public License version 3.",
-          "本程序是自由软件，不提供任何担保。GNU 通用公共许可证第 3 版详见 LICENSE。",
-          "Logiciel libre, sans aucune garantie. Voir LICENSE pour la licence publique générale GNU version 3.")
-    };
-    page(app, L("About nSee", "关于 nSee", "À propos de nSee"), lines, sizeof(lines) / sizeof(*lines));
+static void information(bool about) {
+    ui_information(title, L("Image viewer", "图片查看器", "Visionneuse d'images"),
+                   help_lines, sizeof(help_lines) / sizeof(*help_lines),
+                   "GPL-3.0-or-later", about);
 }
 
 static void register_extensions(App *app) {
@@ -300,9 +295,10 @@ static void save_last(App *app, const char *path) {
 
 static void load_last(App *app) {
     char legacy[PATH_SIZE];
+    const char *documents = config_documents(app->documents);
     FILE *file;
-    if (!join_path(legacy, app->documents, "nsee.cfg.tns") ||
-        !config_path(app->config, sizeof(app->config), app->documents, "nsee.cfg.tns", legacy))
+    if (!join_path(legacy, documents, "nsee.cfg.tns") ||
+        !config_path(app->config, sizeof(app->config), documents, "nsee.cfg.tns", legacy))
         return;
     file = fopen(app->config, "rb");
     if (file) {
@@ -402,8 +398,8 @@ static int view_menu(App *app, const Image *image, View *view) {
             case 2: view->fullscreen = !view->fullscreen; break;
             case 3: return -1;
             case 4: return 1;
-            case 5: help(app); continue;
-            case 6: about(app); continue;
+            case 5: information(false); continue;
+            case 6: information(true); continue;
             case 7: return 2;
         }
         clamp_view(image, view);
@@ -411,22 +407,21 @@ static int view_menu(App *app, const Image *image, View *view) {
     }
 }
 
-static int view_image(App *app, const Image *image, const char *path, bool previous, bool next) {
+static int view_image(App *app, const Image *image, const char *path, bool previous, bool next,
+                      KeyRepeat *images) {
     View view = {1, image->width * 0.5f, image->height * 0.5f, false};
-    unsigned frames = 0, page_keys = 0;
+    KeyRepeat pages = {0};
+    unsigned frames = 0;
     bool dirty = true;
     view.zoom = fit_zoom(image, &view);
-    wait_no_key_pressed();
-    for (;;) {
+    for (unsigned elapsed = 0; ; elapsed = 25) {
         if (dirty) { draw_image(app, image, &view, path); dirty = false; }
         if (isKeyPressed(KEY_NSPIRE_ESC)) { wait_no_key_pressed(); return 0; }
-        int direction = 0;
-        if (isKeyPressed(KEY_NSPIRE_LP) || isKeyPressed(KEY_NSPIRE_RP)) {
-            direction = isKeyPressed(KEY_NSPIRE_LP) ? -1 : 1;
-            wait_no_key_pressed();
-        }
+        int key = isKeyPressed(KEY_NSPIRE_LP) ? -1 : isKeyPressed(KEY_NSPIRE_RP) ? 1 : 0;
+        int direction = key_repeat(images, key, true, elapsed) ? key : 0;
         if (isKeyPressed(KEY_NSPIRE_MENU)) {
             int result = view_menu(app, image, &view);
+            *images = (KeyRepeat){0};
             if (result == 2) return 0;
             direction = result;
             dirty = true;
@@ -440,7 +435,7 @@ static int view_image(App *app, const Image *image, const char *path, bool previ
             clamp_view(image, &view);
             wait_no_key_pressed();
             dirty = true;
-        } else {
+        } else if (!direction) {
             float old_x = view.x, old_y = view.y, old_zoom = view.zoom;
             unsigned directions = 0;
             bool page_step = isKeyPressed(KEY_NSPIRE_5) || isKeyPressed(KEY_NSPIRE_CLICK);
@@ -453,14 +448,14 @@ static int view_image(App *app, const Image *image, const char *path, bool previ
             if (isKeyPressed(KEY_NSPIRE_RIGHT) || isKeyPressed(KEY_NSPIRE_UPRIGHT) || isKeyPressed(KEY_NSPIRE_RIGHTDOWN) ||
                 isKeyPressed(KEY_NSPIRE_3) || isKeyPressed(KEY_NSPIRE_6) || isKeyPressed(KEY_NSPIRE_9)) directions |= 8;
             if (directions) { if (frames < 32) ++frames; } else frames = 0;
-            unsigned move = page_step ? directions & ~page_keys : directions;
+            bool step = key_repeat(&pages, page_step ? directions : 0, true, elapsed);
+            unsigned move = !page_step || step ? directions : 0;
             float dx = (page_step ? UI_WIDTH : 3 + frames / 4) * view.zoom;
             float dy = (page_step ? (view.fullscreen ? UI_HEIGHT : VIEW_HEIGHT) : 3 + frames / 4) * view.zoom;
             if (move & 1) view.y -= dy;
             if (move & 2) view.y += dy;
             if (move & 4) view.x -= dx;
             if (move & 8) view.x += dx;
-            page_keys = page_step ? directions : 0;
             touchpad_report_t report = {0};
             if (!touchpad_scan(&report) && report.contact && !report.pressed) {
                 view.x -= (int8_t)report.x_velocity * view.zoom * 3;
@@ -470,6 +465,8 @@ static int view_image(App *app, const Image *image, const char *path, bool previ
             else if (isKeyPressed(KEY_NSPIRE_MINUS) || isKeyPressed(KEY_NSPIRE_DIVIDE)) zoom_view(image, &view, view.zoom * 1.08f);
             clamp_view(image, &view);
             dirty = old_x != view.x || old_y != view.y || old_zoom != view.zoom;
+            msleep(25);
+            continue;
         }
         if (direction) {
             if ((direction < 0 && previous) || (direction > 0 && next)) return direction;
@@ -478,11 +475,13 @@ static int view_image(App *app, const Image *image, const char *path, bool previ
                 L("Last image in this folder.", "已是本文件夹最后一张。", "Dernière image de ce dossier."));
             dirty = true;
         }
+        *images = pages = (KeyRepeat){0};
+        frames = 0;
         msleep(25);
     }
 }
 
-static bool open_image(App *app, const char *path, bool previous, bool next, int *direction) {
+static int open_image(App *app, const char *path, bool previous, bool next, KeyRepeat *images) {
     Image image = {0};
     const char *error = NULL;
     ui_canvas_begin(&app->canvas);
@@ -500,12 +499,12 @@ static bool open_image(App *app, const char *path, bool previous, bool next, int
         else if (error && !strcmp(error, "Unsupported image format"))
             error = L("Unsupported image format", "不支持的图片格式。", "Format d'image non pris en charge.");
         notice(app, error ? error : L("Cannot open image.", "无法打开图片。", "Impossible d'ouvrir l'image."));
-        return false;
+        return 0;
     }
     save_last(app, path);
-    *direction = view_image(app, &image, path, previous, next);
+    int direction = view_image(app, &image, path, previous, next, images);
     image_free(&image);
-    return true;
+    return direction;
 }
 
 static void select_name(App *app, const char *name) {
@@ -518,7 +517,7 @@ static void select_name(App *app, const char *name) {
 }
 
 static void browse_images(App *app, size_t index) {
-    int direction = 0;
+    KeyRepeat images = {0};
     for (;;) {
         char path[PATH_SIZE];
         if (!join_path(path, app->directory, app->entries[index].name)) {
@@ -528,7 +527,8 @@ static void browse_images(App *app, size_t index) {
         app->selected = index + has_parent(app);
         bool previous = index && !app->entries[index - 1].directory;
         bool next = index + 1 < app->count;
-        if (!open_image(app, path, previous, next, &direction) || !direction) return;
+        int direction = open_image(app, path, previous, next, &images);
+        if (!direction) return;
         if (direction < 0) --index;
         else ++index;
     }
@@ -561,8 +561,8 @@ static bool browser_menu(App *app) {
         if (choice >= 0) selected = choice;
         switch (choice) {
             case 0: load_directory(app); break;
-            case 1: help(app); continue;
-            case 2: about(app); continue;
+            case 1: information(false); continue;
+            case 2: information(true); continue;
             case 3: register_extensions(app); continue;
             case 4: return false;
         }
@@ -571,6 +571,7 @@ static bool browser_menu(App *app) {
 }
 
 static void browser(App *app) {
+    KeyRepeat repeat = {0};
     wait_no_key_pressed();
     for (;;) {
         size_t parent = has_parent(app), count = app->count + parent;
@@ -599,28 +600,32 @@ static void browser(App *app) {
             L("Enter: open Esc: up Menu: actions", "Enter 打开 Esc 返回 Menu 操作", "Entrée : ouvrir Échap : retour Menu"));
         ui_canvas_end(&app->canvas);
         present(app);
-        for (;;) {
+        for (unsigned elapsed = 0; ; elapsed = 25) {
             if (isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_LEFT)) {
+                repeat = (KeyRepeat){0};
                 wait_no_key_pressed();
                 if (!parent) return;
                 go_parent(app);
                 break;
             }
             if (isKeyPressed(KEY_NSPIRE_MENU)) {
+                repeat = (KeyRepeat){0};
                 if (!browser_menu(app)) return;
                 break;
             }
             if (isKeyPressed(KEY_NSPIRE_R)) {
+                repeat = (KeyRepeat){0};
                 wait_no_key_pressed(); load_directory(app); break;
             }
             bool up = isKeyPressed(KEY_NSPIRE_UP) || isKeyPressed(KEY_NSPIRE_8);
             bool down = isKeyPressed(KEY_NSPIRE_DOWN) || isKeyPressed(KEY_NSPIRE_2);
-            if ((up || down) && count) {
+            if (key_repeat(&repeat, up ? -1 : down ? 1 : 0, true, elapsed) && count) {
                 app->selected = up ? (app->selected ? app->selected - 1 : count - 1) : (app->selected + 1) % count;
-                wait_no_key_pressed(); break;
+                break;
             }
             if ((isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_RET) || isKeyPressed(KEY_NSPIRE_CLICK) ||
                  isKeyPressed(KEY_NSPIRE_RIGHT) || isKeyPressed(KEY_NSPIRE_5)) && count) {
+                repeat = (KeyRepeat){0};
                 wait_no_key_pressed();
                 if (parent && !app->selected) go_parent(app);
                 else {
@@ -664,11 +669,44 @@ static void open_path(App *app, const char *path) {
         app->selected - has_parent(app) < app->count &&
         !strcmp(app->entries[app->selected - has_parent(app)].name, name))
         browse_images(app, app->selected - has_parent(app));
-    else {
-        int direction = 0;
-        open_image(app, absolute, false, false, &direction);
-    }
+    else open_image(app, absolute, false, false, &(KeyRepeat){0});
     browser(app);
+}
+
+static void home(App *app) {
+    unsigned selected = 0;
+    for (;;) {
+        const char *items[] = {
+            L("Browse images", "浏览图片", "Parcourir les images"),
+            L("Open last image", "打开上次图片", "Dernière image"),
+            L("Help", "帮助", "Aide"),
+            L("File associations", "文件关联", "Associations"),
+            L("About", "关于", "À propos"),
+            L("Exit", "退出", "Quitter")
+        };
+        int choice = ui_menu(&app->canvas, title, items, 6, selected);
+        if (choice < 0 || choice == 5) return;
+        selected = choice;
+        switch (choice) {
+            case 0:
+                if (!app->directory[0]) {
+                    copy_path(app->directory, app->documents);
+                    load_directory(app);
+                }
+                browser(app);
+                break;
+            case 1:
+                if (app->last[0]) {
+                    char path[PATH_SIZE];
+                    copy_path(path, app->last);
+                    open_path(app, path);
+                } else notice(app, L("No image has been opened yet.", "尚未打开过图片。", "Aucune image ouverte auparavant."));
+                break;
+            case 2: information(false); break;
+            case 3: register_extensions(app); break;
+            case 4: information(true); break;
+        }
+    }
 }
 
 int main(int argc, char *argv[]) {
@@ -695,38 +733,11 @@ int main(int argc, char *argv[]) {
         show_msgbox(title, L("Cannot open display.", "无法打开显示界面。", "Affichage indisponible."));
         return 1;
     }
-    if (argc > 1 && argv[1] && *argv[1]) open_path(&app, argv[1]);
-    unsigned selected = 0;
-    for (;;) {
-        const char *items[] = {
-            L("Browse images", "浏览图片", "Parcourir les images"),
-            L("Open last image", "打开上次图片", "Dernière image"),
-            L("Help", "帮助", "Aide"),
-            L("File associations", "文件关联", "Associations"),
-            L("About", "关于", "À propos"),
-            L("Exit", "退出", "Quitter")
-        };
-        int choice = ui_menu(&app.canvas, "nSee / nKits", items, 6, selected);
-        if (choice < 0 || choice == 5) break;
-        selected = choice;
-        switch (choice) {
-            case 0:
-                copy_path(app.directory, app.documents);
-                load_directory(&app);
-                browser(&app);
-                break;
-            case 1:
-                if (app.last[0]) {
-                    char path[PATH_SIZE];
-                    copy_path(path, app.last);
-                    open_path(&app, path);
-                } else notice(&app, L("No image has been opened yet.", "尚未打开过图片。", "Aucune image ouverte auparavant."));
-                break;
-            case 2: help(&app); break;
-            case 3: register_extensions(&app); break;
-            case 4: about(&app); break;
-        }
+    if (argc > 1 && argv[1] && *argv[1]) {
+        wait_no_key_pressed();
+        open_path(&app, argv[1]);
     }
+    home(&app);
     free(app.entries);
     ui_canvas_close(&app.canvas);
     wait_no_key_pressed();

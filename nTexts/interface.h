@@ -14,8 +14,8 @@ enum {
     SHORTCUT_READER = 4
 };
 
-void wait_release(void);
-int wait_key(void);
+enum { REPEAT_HORIZONTAL = 1, REPORT_RELEASE = 2 };
+int wait_key(int flags);
 void app_message(Gc gc, const AppState *app, const char *title, const char *msg);
 void debug_set_runtime(Gc gc, AppState *app, scr_type_t type);
 void debug_install_handlers(void);

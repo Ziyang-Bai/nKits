@@ -27,6 +27,16 @@ static App state;
 static const char title[] = "nProtect";
 static char config_file[FILENAME_MAX];
 
+static const char *const help[][3] = {
+    {"My Documents\tHold secret keys to open", "我的文档\t按住秘密组合键打开", "Mes classeurs\tTenir les touches secrètes"},
+    {"Settings\tChoose 1-4 keys", "设置\t选择 1–4 个按键", "Réglages\tChoisir 1–4 touches"},
+    {"Key separator\t+ between keys", "按键分隔符\t用 + 连接各按键", "Séparateur\t+ entre les touches"},
+    {"Confirm change\tHold the new keys", "确认更改\t按住新的组合键", "Valider le changement\tTenir les nouvelles touches"},
+    {"Recent files\tStill accessible", "最近文档\t仍可访问", "Fichiers récents\tToujours accessibles"},
+    {"Exit\tProtection stays active", "退出界面\t保护仍然运行", "Quitter\tProtection toujours active"},
+    {"Inspired by\tExcale's nProtect", "功能参考\tExcale 的 nProtect", "D'après\tnProtect d'Excale"}
+};
+
 static bool held(const ProtectCombo *combo) {
     for (unsigned i = 0; i < combo->count; ++i)
         if (!resident_key_down(keys[combo->keys[i]])) return false;
@@ -149,27 +159,28 @@ static void menu(App *app, bool first_setup) {
     int selected = 0;
     const char *items[] = {
         ui_text("Protection settings", "保护设置", "Réglages de protection"),
+        ui_text("Help", "帮助", "Aide"),
         ui_text("About", "关于", "À propos"),
-        ui_text("Back", "返回", "Retour")
+        ui_text("Exit", "退出", "Quitter")
     };
     if (!ui_canvas_open(&canvas)) {
         show_msgbox(title, ui_text("Cannot open menu.", "无法打开菜单。", "Menu indisponible."));
         return;
     }
     for (;;) {
-        selected = ui_menu(&canvas, title, items, 3, selected);
-        if (selected < 0 || selected == 2) break;
+        selected = ui_menu(&canvas, title, items, 4, selected);
+        if (selected < 0 || selected == 3) break;
         if (selected == 0) {
             if (first_setup || authorize(&app->protect)) {
                 first_setup = false;
                 configure(app);
             }
-        } else if (selected == 1) {
-            ui_about(title, ui_text(
-                "Behavior inspired by Excale's nProtect.",
-                "功能参考 Excale 的 nProtect。",
-                "Fonctions d'après nProtect d'Excale."),
-                "GPL-3.0-or-later");
+        } else {
+            ui_information(title, ui_text(
+                "My Documents access protection.",
+                "“我的文档”入口保护。",
+                "Protection d'accès à Mes classeurs."),
+                help, sizeof(help) / sizeof(*help), "GPL-3.0-or-later", selected == 2);
         }
     }
     ui_canvas_close(&canvas);
@@ -186,7 +197,7 @@ int main(void) {
         return 1;
     }
     char legacy[FILENAME_MAX];
-    const char *documents = get_documents_dir();
+    const char *documents = config_documents(get_documents_dir());
     if (!browser_join_path(legacy, sizeof(legacy), documents, "nprotect.cfg") ||
         !config_path(config_file, sizeof(config_file), documents, "nprotect.cfg", legacy)) {
         if (!startup) ui_message(title, ui_text("Cannot move protection settings to ndless/nkits.",

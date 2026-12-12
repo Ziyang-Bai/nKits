@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "repeat.h"
 #include "version.h"
 
 #include <stddef.h>
@@ -48,6 +49,10 @@ UiLanguage ui_language_init(void) {
 
 UiLanguage ui_language(void) {
     return language;
+}
+
+void ui_language_set(UiLanguage selected) {
+    language = selected;
 }
 
 const char *ui_text_for(UiLanguage selected, const char *english, const char *chinese, const char *french) {
@@ -158,25 +163,36 @@ void ui_canvas_text(UiCanvas *canvas, int x, int y, int width, const char *text,
 }
 
 enum { BACK = 1, ACCEPT, UP, DOWN, LEFT, RIGHT, SAVE, DIGIT = 10 };
+enum { NAV_VERTICAL = 1, NAV_HORIZONTAL = 2, NAV_HELP = 4 };
 
-static int input(void) {
+static int pressed(bool menu_back) {
     static const t_key *const digits[] = {
         &KEY_NSPIRE_1, &KEY_NSPIRE_2, &KEY_NSPIRE_3,
         &KEY_NSPIRE_4, &KEY_NSPIRE_5, &KEY_NSPIRE_6,
         &KEY_NSPIRE_7, &KEY_NSPIRE_8, &KEY_NSPIRE_9
     };
-    for (;;) {
-        if (isKeyPressed(KEY_NSPIRE_ESC)) return BACK;
-        if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_RET) ||
-            isKeyPressed(KEY_NSPIRE_CLICK)) return ACCEPT;
-        if (isKeyPressed(KEY_NSPIRE_UP)) return UP;
-        if (isKeyPressed(KEY_NSPIRE_DOWN)) return DOWN;
-        if (isKeyPressed(KEY_NSPIRE_LEFT)) return LEFT;
-        if (isKeyPressed(KEY_NSPIRE_RIGHT)) return RIGHT;
-        if (isKeyPressed(KEY_NSPIRE_TAB)) return SAVE;
-        for (unsigned i = 0; i < sizeof(digits) / sizeof(*digits); ++i)
-            if (isKeyPressed(*digits[i])) return DIGIT + (int)i;
-        msleep(25);
+    if (isKeyPressed(KEY_NSPIRE_ESC)) return BACK;
+    if (menu_back && isKeyPressed(KEY_NSPIRE_MENU)) return BACK;
+    if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_RET) ||
+        isKeyPressed(KEY_NSPIRE_CLICK)) return ACCEPT;
+    if (isKeyPressed(KEY_NSPIRE_UP)) return UP;
+    if (isKeyPressed(KEY_NSPIRE_DOWN)) return DOWN;
+    if (isKeyPressed(KEY_NSPIRE_LEFT)) return LEFT;
+    if (isKeyPressed(KEY_NSPIRE_RIGHT)) return RIGHT;
+    if (isKeyPressed(KEY_NSPIRE_TAB)) return SAVE;
+    for (unsigned i = 0; i < sizeof(digits) / sizeof(*digits); ++i)
+        if (isKeyPressed(*digits[i])) return DIGIT + (int)i;
+    return 0;
+}
+
+static int input(KeyRepeat *repeat, unsigned navigation) {
+    for (unsigned elapsed = 0; ; elapsed = 20) {
+        int key = pressed(navigation & NAV_HELP);
+        bool repeatable = ((navigation & NAV_VERTICAL) && (key == UP || key == DOWN)) ||
+                          ((navigation & NAV_HORIZONTAL) && (key == LEFT || key == RIGHT)) ||
+                          ((navigation & NAV_HELP) && key == SAVE);
+        if (key_repeat(repeat, key, repeatable, elapsed)) return key;
+        msleep(20);
     }
 }
 
@@ -194,6 +210,7 @@ int ui_menu(UiCanvas *canvas, const char *heading, const char *const *items,
     int result = -1;
     if (selected >= count) selected = count - 1;
     unsigned first = selected >= UI_VISIBLE_ROWS ? selected - UI_VISIBLE_ROWS + 1 : 0;
+    KeyRepeat repeat = {0};
     wait_no_key_pressed();
     for (;;) {
         ui_canvas_begin(canvas);
@@ -206,8 +223,7 @@ int ui_menu(UiCanvas *canvas, const char *heading, const char *const *items,
                     "1-9 / 方向键选择  Enter 打开  Esc 返回",
                     "1-9 / Flèches : choisir  Entrée : ouvrir  Échap : retour"));
         present(canvas);
-        int key = input();
-        wait_no_key_pressed();
+        int key = input(&repeat, NAV_VERTICAL | NAV_HORIZONTAL);
         if (key == BACK) break;
         if (key == ACCEPT) { result = (int)selected; break; }
         if (key >= DIGIT && (unsigned)(key - DIGIT) < count) { result = key - DIGIT; break; }
@@ -216,12 +232,14 @@ int ui_menu(UiCanvas *canvas, const char *heading, const char *const *items,
         if (selected < first) first = selected;
         if (selected >= first + UI_VISIBLE_ROWS) first = selected - UI_VISIBLE_ROWS + 1;
     }
+    wait_no_key_pressed();
     restore_interrupts(mask);
     return result;
 }
 
 void ui_message(const char *title, const char *body) {
     unsigned mask = interrupt_mask(), top = 0;
+    KeyRepeat repeat = {0};
     UiCanvas canvas;
     restore_interrupts(mask | 0x80u);
     wait_no_key_pressed();
@@ -242,12 +260,12 @@ void ui_message(const char *title, const char *body) {
             ui_text("Up/Down: scroll  Enter/Esc: back", "上下滚动  Enter/Esc 返回",
                     "Haut/Bas : défiler  Entrée/Échap : retour"));
         present(&canvas);
-        int key = input();
-        wait_no_key_pressed();
+        int key = input(&repeat, NAV_VERTICAL | NAV_HORIZONTAL);
         if (key == ACCEPT || key == BACK) break;
         if ((key == UP || key == LEFT) && top) --top;
         if ((key == DOWN || key == RIGHT) && top + visible < (unsigned)rows) ++top;
     }
+    wait_no_key_pressed();
     ui_canvas_close(&canvas);
     restore_interrupts(mask);
 }
@@ -264,6 +282,7 @@ int ui_confirm(const char *title, const char *body, const char *first, const cha
         return result == 1 ? 1 : 2;
     }
     int result = 2;
+    KeyRepeat repeat = {0};
     for (;;) {
         ui_canvas_begin(&canvas);
         ui_draw_header(canvas.gc, &ui_themes[0], title);
@@ -282,14 +301,13 @@ int ui_confirm(const char *title, const char *body, const char *first, const cha
                         "↑↓滚动 ←→选择 Enter确认 Esc取消",
                         "↑↓ défiler ←→ choisir Entrée confirmer Esc annuler"));
         present(&canvas);
-        int key = input();
+        int key = input(&repeat, rows > (int)visible ? NAV_VERTICAL : 0);
         if (key == BACK) break;
         if (key == ACCEPT) { result = (int)selected + 1; break; }
         if (key == LEFT || key == RIGHT ||
             (rows <= (int)visible && (key == UP || key == DOWN))) selected ^= 1;
         if (rows > (int)visible && key == UP && top) --top;
         if (rows > (int)visible && key == DOWN && top + visible < (unsigned)rows) ++top;
-        wait_no_key_pressed();
     }
     ui_canvas_close(&canvas);
     restore_interrupts(mask);
@@ -435,6 +453,7 @@ static unsigned field_rows(const UiField *field) {
 bool ui_form(const char *title, UiField *fields, unsigned count) {
     UiCanvas canvas;
     unsigned mask = interrupt_mask(), selected = 0, first = 0;
+    KeyRepeat repeat = {0};
     bool saved = false;
     restore_interrupts(mask | 0x80u);
     if (!ui_canvas_open(&canvas)) { restore_interrupts(mask); return false; }
@@ -472,15 +491,20 @@ bool ui_form(const char *title, UiField *fields, unsigned count) {
                     "方向键选/改 Enter编辑 Tab保存 Esc返回",
                     "Flèches choix/modif. Entrée éditer Tab sauver Esc retour"));
         present(&canvas);
-        int key = input();
-        wait_no_key_pressed();
+        unsigned navigation = NAV_VERTICAL;
+        if (selected < count && fields[selected].type == UI_FIELD_NUMBER) navigation |= NAV_HORIZONTAL;
+        int key = input(&repeat, navigation);
         if (key == BACK) break;
         if (key == SAVE || (key == ACCEPT && selected == count)) { saved = true; break; }
         if (key == UP) selected = selected ? selected - 1 : count;
         else if (key == DOWN) selected = selected == count ? 0 : selected + 1;
         else if (selected < count) {
             if (key == LEFT || key == RIGHT) field_step(&fields[selected], key == LEFT ? -1 : 1);
-            if (key == ACCEPT) field_edit(title, &fields[selected], &canvas);
+            if (key == ACCEPT) {
+                wait_no_key_pressed();
+                repeat = (KeyRepeat){0};
+                field_edit(title, &fields[selected], &canvas);
+            }
         }
         if (selected < first) first = selected;
         unsigned rows = 0;
@@ -491,16 +515,105 @@ bool ui_form(const char *title, UiField *fields, unsigned count) {
             ++first;
         }
     }
+    wait_no_key_pressed();
     ui_canvas_close(&canvas);
     restore_interrupts(mask);
     return saved;
 }
 
-void ui_about(const char *program, const char *credits, const char *license) {
-    char text[512];
-    const char *stage = !strcmp(NKITS_STAGE, "Alpha Testing") ?
-        ui_text("Alpha testing", "Alpha 测试", "Test alpha") : NKITS_STAGE;
-    snprintf(text, sizeof(text), "%s %s (%s)\n%s\nCopyright (c) 2026 Ziyang-Bai\n%s\n%s",
-        program, NKITS_VERSION, NKITS_COMMIT, stage, credits, license);
-    ui_message(ui_text("About", "关于", "À propos"), text);
+void ui_information_page(UiInformationPage *out, UiLanguage selected,
+                         const char *program, const char *description,
+                         const char *const help[][3], unsigned count,
+                         const char *license, unsigned page) {
+    unsigned help_pages = count / UI_INFORMATION_ROWS + (count % UI_INFORMATION_ROWS != 0);
+    memset(out, 0, sizeof(*out));
+    out->pages = ui_information_pages(count);
+    out->page = page % out->pages;
+    bool about = out->page >= help_pages;
+    out->section = ui_text_for(selected, about ? "About" : "Help",
+                              about ? "关于" : "帮助", about ? "À propos" : "Aide");
+    out->footer = ui_text_for(selected, "Left/Right pages  Enter/Esc back",
+                             "左右 翻页　Enter/Esc 返回",
+                             "Gauche/Droite : pages  Entrée/Échap : retour");
+    unsigned start = (about ? out->page - help_pages : out->page) * UI_INFORMATION_ROWS;
+    unsigned rows = about ? UI_INFORMATION_ABOUT_ROWS : count;
+    out->count = rows - start < UI_INFORMATION_ROWS ? rows - start : UI_INFORMATION_ROWS;
+    if (about) {
+        const char *const lines[UI_INFORMATION_ABOUT_ROWS] = {
+            program, description, "",
+            "TI-Nspire CX / CX II",
+            ui_text_for(selected, "Built for Ndless", "基于 Ndless", "Conçu pour Ndless"),
+            ui_text_for(selected, "Version " NKITS_VERSION, "版本 " NKITS_VERSION,
+                        "Version " NKITS_VERSION),
+            !strcmp(NKITS_STAGE, "Alpha Testing") ?
+                ui_text_for(selected, "Alpha testing", "Alpha 测试", "Test alpha") : NKITS_STAGE,
+            ui_text_for(selected, "Commit " NKITS_COMMIT, "提交 " NKITS_COMMIT,
+                        "Commit " NKITS_COMMIT),
+            "",
+            ui_text_for(selected, "Copyright (c) 2026 Ziyang-Bai.",
+                        "版权所有 (c) 2026 Ziyang-Bai.", "Copyright (c) 2026 Ziyang-Bai."),
+            license,
+            ui_text_for(selected, "No warranty; see LICENSE.", "不提供担保；详见 LICENSE。",
+                        "Aucune garantie ; voir LICENSE.")
+        };
+        for (unsigned i = 0; i < out->count; ++i) out->lines[i] = lines[start + i];
+    } else {
+        for (unsigned i = 0; i < out->count; ++i) {
+            const char *const *line = help[start + i];
+            out->lines[i] = ui_text_for(selected, line[0], line[1], line[2]);
+        }
+    }
+}
+
+void ui_information_draw(Gc gc, UiLanguage selected, const char *program,
+                         const char *description, const char *const help[][3],
+                         unsigned count, const char *license, unsigned page) {
+    UiInformationPage info;
+    char title[96];
+    ui_information_page(&info, selected, program, description, help, count, license, page);
+    snprintf(title, sizeof(title), "%s - %s  %u/%u",
+             program, info.section, info.page + 1, info.pages);
+    const UiTheme *theme = &ui_themes[0];
+    ui_draw_header(gc, theme, title);
+    unsigned help_pages = count / UI_INFORMATION_ROWS + (count % UI_INFORMATION_ROWS != 0);
+    bool table = info.page < help_pages && info.count && strchr(info.lines[0], '\t');
+    for (unsigned i = 0; i < info.count; ++i) {
+        if (table)
+            ui_draw_table_row(gc, theme, UI_LIST_Y + (int)i * UI_TABLE_ROW_HEIGHT, info.lines[i]);
+        else
+            ui_draw_row_text(gc, info.lines[i], 10, UI_LIST_Y + (int)i * UI_ROW_HEIGHT,
+                             UI_WIDTH - 20, Regular9, theme->fg);
+    }
+    ui_draw_footer(gc, theme, info.footer);
+}
+
+void ui_information(const char *program, const char *description,
+                    const char *const help[][3], unsigned count,
+                    const char *license, bool about) {
+    unsigned mask = interrupt_mask();
+    UiCanvas canvas;
+    restore_interrupts(mask | 0x80u);
+    wait_no_key_pressed();
+    if (!ui_canvas_open(&canvas)) {
+        restore_interrupts(0);
+        show_msgbox(program, ui_text("Cannot open information page.", "无法打开信息页面。",
+                                    "Impossible d’ouvrir la page d’information."));
+        restore_interrupts(mask);
+        return;
+    }
+    unsigned help_pages = count / UI_INFORMATION_ROWS + (count % UI_INFORMATION_ROWS != 0);
+    unsigned page = about ? help_pages : 0, pages = ui_information_pages(count);
+    KeyRepeat repeat = {0};
+    for (;;) {
+        ui_canvas_begin(&canvas);
+        ui_information_draw(canvas.gc, language, program, description, help, count, license, page);
+        present(&canvas);
+        int key = input(&repeat, NAV_HORIZONTAL | NAV_HELP);
+        if (key == ACCEPT || key == BACK) break;
+        if (key == LEFT) page = (page + pages - 1) % pages;
+        if (key == RIGHT || key == SAVE) page = (page + 1) % pages;
+    }
+    wait_no_key_pressed();
+    ui_canvas_close(&canvas);
+    restore_interrupts(mask);
 }

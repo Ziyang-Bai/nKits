@@ -47,6 +47,7 @@ $(BUILD)/resident_build.h: ../../common/build_id.py FORCE
 		../../common/resident.c ../../common/resident.h ../../common/resident_gate.S \
 		../../common/explorer.c ../../common/explorer.h ../../common/explorer_gate.S \
 		../../common/ui.c ../../common/ui.h ../../common/draw.c ../../common/draw.h \
+		../../common/information.h ../../common/language.h ../../common/repeat.h \
 		../../common/config_path.c ../../common/config_path.h ../../common/browser.c ../../common/browser.h ../../version.h
 
 $(BUILD)/%.o: ../%.c $(BUILD)/resident_build.h

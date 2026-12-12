@@ -1,4 +1,5 @@
 #include "config_path.h"
+#include "browser.h"
 
 #include <errno.h>
 #include <stdio.h>
@@ -43,11 +44,27 @@ static void expect_file(const char *path, const void *data, size_t size) {
     CHECK(!ferror(file) && fclose(file) == 0);
 }
 
+static void physical_documents(void) {
+    char documents[] = "/documents/";
+    char path[128];
+    const char *root = config_documents(documents);
+    documents[1] = '\0';
+    CHECK(!strcmp(root, "/documents"));
+    CHECK(!strcmp(config_documents(documents), "/documents"));
+    CHECK(!strcmp(config_documents("/documents"), "/documents"));
+    CHECK(browser_join_path(path, sizeof(path), root, "ndless/nkits/nconfig.cfg"));
+    CHECK(!strcmp(path, "/documents/ndless/nkits/nconfig.cfg"));
+    CHECK(browser_join_path(path, sizeof(path), root, "nconfig.cfg"));
+    CHECK(!strcmp(path, "/documents/nconfig.cfg"));
+}
+
 int main(void) {
     char documents[] = "/tmp/nkits-config-XXXXXX";
     char legacy[512], path[512], expected[512], directory[512], ndless[512];
     const char value[] = "ime_order=pinyin,english\n\0binary";
     const char newer[] = "ime_order=english,pinyin\n";
+    physical_documents();
+    CHECK(config_documents(documents) == documents);
     CHECK(mkdtemp(documents));
     CHECK(snprintf(legacy, sizeof(legacy), "%s/nedit-settings.tns", documents) < (int)sizeof(legacy));
     CHECK(snprintf(ndless, sizeof(ndless), "%s/ndless", documents) < (int)sizeof(ndless));

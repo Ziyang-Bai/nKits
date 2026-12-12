@@ -14,23 +14,43 @@
 } while (0)
 
 const UiTheme ui_themes[3] = {{0}};
-static int choices[2], menu_calls;
-static unsigned initial_choices[2];
+static int choices[4], menu_calls;
+static unsigned initial_choices[4];
+static UiLanguage language;
+static const char *menu_exit, *selected_name;
+static uint16_t screen[UI_WIDTH * UI_HEIGHT];
+static uint64_t keys[128];
+static unsigned key_count = 1, key_pos, key_ms;
+
+#define KEY(name) (UINT64_C(1) << KEY_NSPIRE_##name)
+
+static void hold(uint64_t pressed, unsigned milliseconds) {
+    for (unsigned ms = 0; ms < milliseconds; ms += 25) {
+        assert(key_count + 1 < sizeof(keys) / sizeof(keys[0]));
+        keys[key_count++] = pressed;
+    }
+    keys[key_count++] = 0;
+}
 
 const char *ui_text(const char *en, const char *zh, const char *fr) {
-    (void)zh; (void)fr;
-    return en;
+    return language == UI_CHINESE ? zh : language == UI_FRENCH ? fr : en;
 }
 int ui_menu(UiCanvas *canvas, const char *heading, const char *const *items,
             unsigned count, unsigned selected) {
-    (void)canvas; (void)heading; (void)items; (void)count;
-    assert(menu_calls < 2);
+    (void)canvas; (void)heading;
+    assert(menu_calls < 4);
+    menu_exit = items[count - 1];
     initial_choices[menu_calls] = selected;
     return choices[menu_calls++];
 }
+void ui_information(const char *program, const char *description,
+                    const char *const help[][3], unsigned count,
+                    const char *license, bool about) {
+    (void)program; (void)description; (void)help; (void)count; (void)license; (void)about;
+}
 void ui_canvas_begin(UiCanvas *canvas) { (void)canvas; }
 void ui_canvas_end(UiCanvas *canvas) { (void)canvas; }
-uint16_t *ui_canvas_pixels(const UiCanvas *canvas) { (void)canvas; return NULL; }
+uint16_t *ui_canvas_pixels(const UiCanvas *canvas) { (void)canvas; return screen; }
 void ui_draw_header(Gc gc, const UiTheme *t, const char *text) { (void)gc; (void)t; (void)text; }
 void ui_draw_footer(Gc gc, const UiTheme *t, const char *text) { (void)gc; (void)t; (void)text; }
 int ui_line_height(Gc gc, gui_gc_Font font) { (void)gc; (void)font; return 12; }
@@ -41,13 +61,44 @@ int ui_draw_paragraph(Gc gc, const char *text, int x, int y, int width, int heig
     return 1;
 }
 void lcd_blit(void *pixels, scr_type_t mode) { (void)pixels; (void)mode; }
-void wait_no_key_pressed(void) {}
-int isKeyPressed(int key) { return key == KEY_NSPIRE_ESC; }
-void msleep(unsigned milliseconds) { (void)milliseconds; }
+void wait_no_key_pressed(void) {
+    while (key_pos < key_count && keys[key_pos]) ++key_pos;
+}
+int isKeyPressed(int key) {
+    assert(key_pos < key_count);
+    return (keys[key_pos] & (UINT64_C(1) << key)) != 0;
+}
+void msleep(unsigned milliseconds) {
+    key_ms += milliseconds;
+    key_pos += key_ms / 25;
+    key_ms %= 25;
+}
 void cfg_register_fileext(const char *extension, const char *program) { (void)extension; (void)program; }
 void cfg_open(void) {}
 const char *cfg_get(const char *key) { (void)key; return NULL; }
 void cfg_close(void) {}
+void ui_draw_row_text(Gc gc, const char *text, int x, int y, int width, gui_gc_Font font, int color) {
+    (void)gc; (void)text; (void)x; (void)y; (void)width; (void)font; (void)color;
+}
+void ui_draw_file_row(Gc gc, const UiTheme *t, int y, const char *name, bool directory, bool selected) {
+    (void)gc; (void)t; (void)y; (void)directory;
+    if (selected) selected_name = name;
+}
+int ui_draw_wrapped(Gc gc, const char *text, int x, int y, int width, gui_gc_Font font, int color) {
+    (void)gc; (void)text; (void)x; (void)y; (void)width; (void)font; (void)color;
+    return 1;
+}
+void ui_fill(Gc gc, int x, int y, int width, int height, int color) {
+    (void)gc; (void)x; (void)y; (void)width; (void)height; (void)color;
+}
+int touchpad_scan(touchpad_report_t *report) { (void)report; return 1; }
+bool image_load(Image *image, const char *path, const char **error) {
+    static uint16_t pixel;
+    (void)path; (void)error;
+    *image = (Image){&pixel, 1, 1};
+    return true;
+}
+void image_free(Image *image) { (void)image; }
 
 static bool write_file(const char *path, const char *text) {
     FILE *file = fopen(path, "wb");
@@ -120,6 +171,19 @@ static bool directories(const char *root) {
     CHECK(!strcmp(app.entries[app.selected].name, "D10"));
     go_parent(&app);
     CHECK(app.selected == 10 && app.top == 3);
+    choices[0] = 0;
+    choices[1] = 5;
+    menu_calls = 0;
+    hold(KEY(ESC), 25);
+    home(&app);
+    CHECK(menu_calls == 2 && initial_choices[1] == 0);
+    CHECK(!strcmp(app.directory, directory) && app.selected == 10 && app.top == 3);
+    CHECK(selected_name && !strcmp(selected_name, "D10"));
+    hold(KEY(2), 450);
+    hold(KEY(DOWN), 100);
+    hold(KEY(ESC), 25);
+    browser(&app);
+    CHECK(app.selected == 1 && app.top == 0 && !strcmp(selected_name, "D01"));
     free(app.entries);
     CHECK(rmdir(path) == 0);
     for (unsigned i = 0; i < 12; ++i) {
@@ -127,6 +191,32 @@ static bool directories(const char *root) {
         CHECK(join_path(path, directory, name) && rmdir(path) == 0);
     }
     CHECK(rmdir(directory) == 0);
+    return true;
+}
+
+static bool navigation(void) {
+    Entry entries[] = {{"a.png", false}, {"b.png", false}, {"c.png", false}, {"d.png", false}};
+    App app = {.entries = entries, .count = 4};
+    uint16_t line[2400];
+    Image image = {line, 2400, 1};
+    CHECK(copy_path(app.documents, "/") && copy_path(app.directory, "/"));
+    hold(KEY(RP), 450);
+    hold(KEY(ESC), 25);
+    browse_images(&app, 0);
+    CHECK(app.selected == 2 && !strcmp(app.last, "/c.png"));
+    hold(KEY(RP), 450);
+    hold(KEY(ESC), 25);
+    hold(KEY(LP), 25);
+    hold(KEY(ESC), 25);
+    browse_images(&app, 2);
+    CHECK(app.selected == 2 && !strcmp(app.last, "/c.png"));
+
+    for (unsigned x = 0; x < 2400; ++x) line[x] = x;
+    hold(KEY(ENTER), 25);
+    hold(KEY(5) | KEY(RIGHT), 450);
+    hold(KEY(ESC), 25);
+    CHECK(!view_image(&app, &image, "wide.png", false, false, &(KeyRepeat){0}));
+    CHECK(screen[(VIEW_TOP + VIEW_HEIGHT / 2 - 1) * UI_WIDTH + UI_WIDTH / 2] == 1200 + 2 * UI_WIDTH);
     return true;
 }
 
@@ -149,10 +239,32 @@ static bool menus(void) {
     return true;
 }
 
+static bool homes(void) {
+    const char *exits[] = {"Exit", "退出", "Quitter"};
+    App app = {0};
+    for (unsigned i = 0; i < 3; ++i) {
+        language = (UiLanguage)i;
+        choices[0] = 2;
+        choices[1] = 4;
+        choices[2] = 5;
+        menu_calls = 0;
+        home(&app);
+        CHECK(menu_calls == 3 && initial_choices[0] == 0 &&
+              initial_choices[1] == 2 && initial_choices[2] == 4);
+        CHECK(!strcmp(menu_exit, exits[i]));
+        choices[0] = -1;
+        menu_calls = 0;
+        home(&app);
+        CHECK(menu_calls == 1);
+    }
+    return true;
+}
+
 int main(void) {
     char root[] = "/tmp/nsee-browser-XXXXXX";
     if (!mkdtemp(root)) return 1;
-    if (!configuration(root) || !directories(root) || !menus() || rmdir(root)) return 1;
+    if (!configuration(root) || !directories(root) || !navigation() ||
+        !menus() || !homes() || rmdir(root)) return 1;
     puts("nSee browser tests passed");
     return 0;
 }

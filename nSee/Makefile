@@ -42,7 +42,7 @@ build/common/%.o: ../common/%.c
 	mkdir -p $(dir $@)
 	$(GCC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-build/src/main.o build/common/ui.o: ../version.h FORCE
+build/common/ui.o: ../version.h FORCE
 
 build/$(TARGET).elf: $(OBJECTS)
 	$(LD) $^ -o $@ $(LDFLAGS)
@@ -56,9 +56,9 @@ build/test_image: tests/test_image.c $(DECODERS) $(wildcard src/*.h third_party/
 	mkdir -p build
 	$(HOST_CC) $(HOST_CFLAGS) $(INCLUDES) tests/test_image.c $(DECODERS) -lz -lm -o $@
 
-build/test_browser: tests/test_browser.c src/main.c src/image.h tests/fakes/libndls.h \
+build/test_browser: tests/test_browser.c src/main.c src/image.h tests/fakes/libndls.h ../common/repeat.h \
 		../common/config_path.c ../common/config_path.h ../common/browser.c ../common/browser.h \
-		../common/ui.h ../common/draw.h ../common/language.h ../common/tests/ngc.h ../version.h
+		../common/ui.h ../common/draw.h ../common/language.h ../common/information.h ../common/tests/ngc.h ../version.h
 	mkdir -p build
 	$(HOST_CC) $(CPPFLAGS) $(HOST_CFLAGS) -ffunction-sections -fdata-sections \
 		-Itests/fakes -I../common/tests -I.. tests/test_browser.c \

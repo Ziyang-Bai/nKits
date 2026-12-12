@@ -98,7 +98,7 @@ static void storage_join_path(char *out, size_t capacity, const char *base, cons
 
 int storage_init(char *directory, size_t capacity) {
     struct stat st;
-    const char *documents = get_documents_dir();
+    const char *documents = config_documents(get_documents_dir());
     int mkdir_errno;
     app_log("storage", "init documents=%s", documents ? documents : "(null)");
     if (!documents || !*documents) {
@@ -130,7 +130,7 @@ static int storage_app_path(char *path, size_t capacity, const char *directory) 
         errno = EINVAL;
         return 0;
     }
-    return config_path(path, capacity, get_documents_dir(), "ntexts.state", legacy);
+    return config_path(path, capacity, config_documents(get_documents_dir()), "ntexts.state", legacy);
 }
 
 void storage_book_path(char *out, size_t capacity, const char *directory, const char *book, const char *suffix) {

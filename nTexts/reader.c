@@ -554,7 +554,7 @@ static int reader_menu(Reader *r) {
 
 int open_reader(const char *path, Gc gc, AppState *app, const char *data_dir) {
     Reader r;
-    int key, menu_res, page_drawn = 0;
+    int key, menu_res, save_pending = 0;
     app_log("reader", "open begin %s", path ? path : "(null)");
     memset(&r, 0, sizeof(r));
     r.gc = gc;
@@ -581,10 +581,15 @@ int open_reader(const char *path, Gc gc, AppState *app, const char *data_dir) {
             (unsigned long)r.index.page_count, (unsigned long)r.top.byte_offset);
     for (;;) {
         TextPosition before;
-        if (!page_drawn) draw_page(&r);
-        page_drawn = 0;
+        draw_page(&r);
         if (shortcut_hints(gc, app, data_dir, SHORTCUT_READER, r.search_active, 0)) continue;
-        key = wait_key();
+        key = wait_key(REPEAT_HORIZONTAL | (save_pending ? REPORT_RELEASE : 0));
+        /* Save the last position of a held arrow, not every intermediate page. */
+        if (save_pending && (!key || key > 4 || last_key_ctrl)) {
+            save_pending = 0;
+            if (!save_reader(&r)) continue;
+            if (!key) key = wait_key(REPEAT_HORIZONTAL);
+        }
         if (!last_key_ctrl &&
             ((key == 4 && r.page + 1 < r.index.page_count) || (key == 3 && r.page > 0))) {
             uint32_t page = key == 4 ? r.page + 1 : r.page - 1;
@@ -596,13 +601,9 @@ int open_reader(const char *path, Gc gc, AppState *app, const char *data_dir) {
                 r.hit_offset = 0;
             }
             reader_goto_page(&r, page);
-            draw_page(&r);
-            page_drawn = 1;
-            wait_release();
-            if (!save_reader(&r)) page_drawn = 0;
+            save_pending = 1;
             continue;
         }
-        wait_release();
         if (key == 14) {
             shortcut_hints(gc, app, data_dir, SHORTCUT_READER, r.search_active, 1);
             continue;
@@ -610,10 +611,10 @@ int open_reader(const char *path, Gc gc, AppState *app, const char *data_dir) {
         before = r.top;
         if (r.search_active) {
             if (key == 5 || key == 2 || key == 9) {
-                if (do_search(&r, 1, 1)) save_reader(&r);
+                if (do_search(&r, 1, 1)) save_pending = 1;
                 continue;
             } else if (key == 1) {
-                if (do_search(&r, -1, 1)) save_reader(&r);
+                if (do_search(&r, -1, 1)) save_pending = 1;
                 continue;
             } else if (key == 6) {
                 r.search_active = 0;
@@ -626,8 +627,6 @@ int open_reader(const char *path, Gc gc, AppState *app, const char *data_dir) {
         r.hit_offset = 0;
         if (last_key_ctrl && (key == 3 || key == 4))
             reader_chapter_step(&r, key == 4 ? 1 : -1);
-        else if (key == 4 && r.page + 1 < r.index.page_count) reader_goto_page(&r, r.page + 1);
-        else if (key == 3 && r.page > 0) reader_goto_page(&r, r.page - 1);
         else if (key == 1 && last_key_ctrl) reader_goto_page(&r, 0);
         else if (key == 2 && last_key_ctrl) reader_goto_page(&r, r.index.page_count - 1);
         else if (key == 2 && r.top.source_line < r.index.total_source_lines) reader_goto(&r, position_for_line_exact(&r, r.top.source_line + 1));
@@ -640,7 +639,7 @@ int open_reader(const char *path, Gc gc, AppState *app, const char *data_dir) {
             if (menu_res < 0) break;
         } else if (key == 6) break;
         if (r.top.byte_offset != before.byte_offset || r.top.source_line != before.source_line)
-            save_reader(&r);
+            save_pending = 1;
     }
     save_reader_all(&r);
     index_free(&r.index);

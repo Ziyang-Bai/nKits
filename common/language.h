@@ -9,6 +9,7 @@ typedef enum {
 
 UiLanguage ui_language_init(void);
 UiLanguage ui_language(void);
+void ui_language_set(UiLanguage selected);
 const char *ui_text(const char *english, const char *chinese, const char *french);
 const char *ui_text_for(UiLanguage language, const char *english, const char *chinese, const char *french);
 const char *ui_error(const char *english);

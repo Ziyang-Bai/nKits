@@ -157,6 +157,32 @@ static void row_columns(void) {
     assert(clip_x == 0 && clip_y == 0 && clip_w == UI_WIDTH && clip_h == UI_HEIGHT);
 }
 
+static void table_rows(void) {
+    char long_label[UI_LINE_UNITS + 32], long_value[UI_LINE_UNITS + 64] = "中文按键\t";
+    memset(long_label, 'W', UI_LINE_UNITS);
+    strcpy(long_label + UI_LINE_UNITS, "\t右列");
+    size_t start = strlen(long_value);
+    memset(long_value + start, 'W', UI_LINE_UNITS);
+    long_value[start + UI_LINE_UNITS] = 0;
+    const char *rows[] = {"Esc\tBack", "选择配置文件\t切换配置", long_label, long_value};
+    for (unsigned i = 0; i < UI_VISIBLE_ROWS; ++i) {
+        int y = UI_LIST_Y + (int)i * UI_TABLE_ROW_HEIGHT;
+        line_count = 0;
+        ui_draw_table_row(NULL, &ui_themes[0], y, rows[i % 4]);
+        assert(line_count == 2);
+        assert(lines[0].x == 14 && lines[0].clip_x == 14 && lines[0].clip_w == 118);
+        assert(lines[1].x == 140 && lines[1].clip_x == 140 && lines[1].clip_w == 166);
+        for (unsigned col = 0; col < 2; ++col) {
+            assert(lines[col].clip_y == y + 1 && lines[col].clip_h == UI_TABLE_ROW_HEIGHT - 1);
+            assert(lines[col].top >= y + 1 && lines[col].bottom <= y + UI_TABLE_ROW_HEIGHT);
+        }
+        if (i % 4 == 2)
+            assert(lines[1].text[0] == 0x53f3 && lines[1].text[1] == 0x5217 && !lines[1].text[2]);
+        assert(y + UI_TABLE_ROW_HEIGHT < UI_FOOTER_Y);
+        assert(clip_x == 0 && clip_y == 0 && clip_w == UI_WIDTH && clip_h == UI_HEIGHT);
+    }
+}
+
 static void editor_bars(void) {
     line_count = 0;
     ui_draw_header(NULL, &ui_themes[0], "TaskManager - 设置");
@@ -286,6 +312,7 @@ int main(void) {
     pages();
     rows();
     row_columns();
+    table_rows();
     editor_bars();
     checkboxes();
     file_rows();

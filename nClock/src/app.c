@@ -57,6 +57,23 @@ static void (*native_convert)(void *, const char *, int);
 static char self_path[260];
 static char config_file[FILENAME_MAX];
 
+static const char *const help[][3] = {
+    {"Clock display\tFull-size clock", "时钟显示\t查看大号时钟", "Affichage\tHorloge en grand format"},
+    {"Settings\tChange date and time", "设置\t更改日期和时间", "Réglages\tModifier date et heure"},
+    {"Settings\tChange display options", "设置\t更改显示选项", "Réglages\tModifier l'affichage"},
+    {"Countdown\tStart with a duration", "倒计时\t按时长开始", "Minuteur\tDéfinir une durée"},
+    {"Countdown\tOr set an end time", "倒计时\t或指定目标时间", "Minuteur\tOu fixer l'heure de fin"},
+    {"Restart at end\tReboots calculator", "到期重启\t重新启动计算器", "Redémarrage à la fin\tRedémarre le système"},
+    {"Enable reboot\tSave documents first", "启用到期重启前\t请先保存文档", "Activer redémarrage\tSauver d'abord les documents"},
+    {"Position: arrows\tMove clock", "位置：方向键\t移动时钟", "Position : flèches\tDéplacer l'horloge"},
+    {"Shift+arrows\tMove by 10 px", "Shift+方向键\t每步移动 10 像素", "Maj+flèches\tDéplacer de 10 px"},
+    {"First key after idle\tOnly wakes the screen", "待机后首次按键\t仅唤醒屏幕", "Touche après veille\tRéveille seulement l'écran"},
+    {"Exit\tClock keeps running", "退出界面\t时钟继续运行", "Quitter\tHorloge toujours active"},
+    {"Exit\tTimer keeps running", "退出界面\t倒计时继续运行", "Quitter\tMinuteur toujours actif"},
+    {"Original\tLevak, 2014", "原作者\tLevak，2014", "Original\tLevak, 2014"},
+    {"Contributions\tXavier Andreani, 2016", "贡献者\tXavier Andreani，2016", "Contributions\tXavier Andreani, 2016"}
+};
+
 #ifdef NCLOCK_DIAGNOSTIC
 static Clock *diag_clock;
 static bool diag_ui, diag_frame;
@@ -429,11 +446,11 @@ static void options(Clock *clock) {
         L("Display", "显示", "Affichage"), L("Date", "日期", "Date"), L("Time", "时间", "Heure"),
         L("Mini-clock position", "小钟位置", "Position de la mini-horloge"),
         L("Screen", "屏幕", "Écran"), L("Check on boot", "开机校时", "Vérifier au démarrage"),
-        L("Enable startup", "设为开机启动", "Démarrage automatique"), L("About", "关于", "À propos")
+        L("Enable startup", "设为开机启动", "Démarrage automatique")
     };
     int choice = 0;
     for (;;) {
-        choice = clock_ui_menu(clock, L("Clock settings", "时钟设置", "Réglages de l'horloge"), items, 8, false, choice);
+        choice = clock_ui_menu(clock, L("Clock settings", "时钟设置", "Réglages de l'horloge"), items, 7, false, choice);
         if (choice < 0) return;
         if (choice == 0) display_options(clock);
         else if (choice == 1 || choice == 2) change_time(clock, choice == 1);
@@ -442,8 +459,6 @@ static void options(Clock *clock) {
         else if (choice == 5) choose_bool(L("Check on boot", "开机校时", "Vérifier au démarrage"),
             L("Confirm date/time on startup", "启动时确认日期和时间", "Vérifier la date au démarrage"), &clock->check_time);
         else if (choice == 6) startup_install();
-        else if (choice == 7) ui_about("nClock",
-            "Copyright (c) 2014 Levak\nXavier Andreani, 2016", "GPL-3.0-or-later");
         service(clock);
         if (!save_config(clock, false)) ui_message(title, L(
             "Settings active. Could not save " SAVE_CONFIG_NAME ".",
@@ -503,7 +518,12 @@ static bool uninstall(Clock *clock) {
 
 int app_run(int argc, char **argv) {
     UiLanguage language = ui_language_init();
-    const char *items[] = {L("Settings", "设置", "Réglages"), L("Countdown", "倒计时", "Minuteur"), L("Quit", "退出", "Quitter")};
+    const char *items[] = {
+        L("Clock display", "时钟显示", "Affichage de l'horloge"),
+        L("Settings", "设置", "Réglages"), L("Countdown", "倒计时", "Minuteur"),
+        L("Help", "帮助", "Aide"), L("About", "关于", "À propos"),
+        L("Exit", "退出", "Quitter")
+    };
     bool fresh = false, loaded = true, power_ready;
     bool startup = nl_isstartup();
     const char *error = NULL, *name;
@@ -514,7 +534,7 @@ int app_run(int argc, char **argv) {
         return 1;
     }
     char legacy[FILENAME_MAX];
-    const char *documents = get_documents_dir();
+    const char *documents = config_documents(get_documents_dir());
     if (!browser_join_path(legacy, sizeof(legacy), documents, CONFIG_NAME) ||
         !config_path(config_file, sizeof(config_file), documents, CONFIG_NAME, legacy)
 #ifdef NCLOCK_DIAGNOSTIC
@@ -614,15 +634,25 @@ int app_run(int argc, char **argv) {
         else {
             int choice = 0;
             for (;;) {
-                choice = clock_ui_menu(clock, title, items, 3, true, choice);
+#ifdef NCLOCK_DIAGNOSTIC
+                choice = clock_ui_menu(clock, title, items, 6, true, choice);
+#else
+                choice = clock_ui_menu(clock, title, items, 6, false, choice);
+#endif
                 clock_diag("menu.after", (unsigned)choice);
 #ifdef NCLOCK_DIAGNOSTIC
                 if (!diag_frame) clock_diag_abort(L("Stopped before displaying the clock.", "时钟画面显示前已停止。", "Arrêt avant l'affichage de l'horloge."));
 #endif
-                if (choice == 0) options(clock);
-                else if (choice == 1) countdown_options(clock);
+                if (choice == 0) {
+                    const char *back[] = {L("Back", "返回", "Retour")};
+                    clock_ui_menu(clock, title, back, 1, true, 0);
+                } else if (choice == 1) options(clock);
+                else if (choice == 2) countdown_options(clock);
+                else if (choice == 3 || choice == 4) ui_information(title, L(
+                    "Resident clock and countdown timer.", "常驻时钟与倒计时。", "Horloge et minuteur résidents."),
+                    help, sizeof(help) / sizeof(*help), "GPL-3.0-or-later", choice == 4);
                 else break;
-                if (choice == 1 && !save_config(clock, false)) ui_message(title, L(
+                if (choice == 2 && !save_config(clock, false)) ui_message(title, L(
                     "Settings active. Could not save " SAVE_CONFIG_NAME ".",
                     "设置已生效，写入失败：" SAVE_CONFIG_NAME,
                     "Réglages actifs. Enregistrement impossible : " SAVE_CONFIG_NAME));

@@ -11,6 +11,7 @@
 #define UI_FOOTER_Y 216
 #define UI_LIST_Y 30
 #define UI_ROW_HEIGHT 21
+#define UI_TABLE_ROW_HEIGHT 20
 #define UI_VISIBLE_ROWS 9
 #define UI_EDITOR_Y 28
 #define UI_EDITOR_STATUS_Y 196
@@ -40,6 +41,8 @@ void ui_draw_header(Gc gc, const UiTheme *theme, const char *title);
 void ui_draw_row(Gc gc, const UiTheme *theme, int y, const char *text, bool selected);
 void ui_draw_row_u16(Gc gc, const UiTheme *theme, int y, const uint16_t *text, bool selected);
 void ui_draw_row_text(Gc gc, const char *text, int x, int y, int width, gui_gc_Font font, int color);
+/* A tab separates the two clipped table cells. */
+void ui_draw_table_row(Gc gc, const UiTheme *theme, int y, const char *text);
 /* Standard rows use a 16x16 silhouette; pixel UIs use the compact bitmap. */
 void ui_draw_folder_icon(Gc gc, int x, int y, int color);
 void ui_draw_file_row(Gc gc, const UiTheme *theme, int y, const char *name,

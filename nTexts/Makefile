@@ -35,11 +35,11 @@ HOST_TEST_HEADERS = app_language.h app_log.h chapter_rules.h crc32.h file_replac
 	tests/fakes/libndls.h tests/fakes/ngc.h ../common/config_path.h ../common/browser.h
 INTERFACE_TEST = .build/tests/test_interface
 INTERFACE_TEST_SOURCES = tests/test_interface.c interface.c app.c library.c settings.c app_language.c ../common/draw.c storage.c \
-	crc32.c file_replace.c chapter_rules.c text_engine.c ../common/config_path.c ../common/browser.c
+	reader.c reader_index.c crc32.c file_replace.c chapter_rules.c text_engine.c ../common/config_path.c ../common/browser.c
 INTERFACE_TEST_HEADERS = interface.h storage.h app_strings.h app_language.h app_log.h \
 	text_engine.h chapter_rules.h crc32.h file_replace.h gb18030_table.h ../version.h \
-	../common/draw.h ../common/ui.h ../common/language.h ../common/config_path.h ../common/browser.h \
-	app.h library.h reader.h settings.h \
+	../common/draw.h ../common/ui.h ../common/language.h ../common/information.h ../common/config_path.h ../common/browser.h \
+	app.h library.h reader.h reader_index.h settings.h ../common/repeat.h \
 	tests/interface_fakes/libndls.h tests/interface_fakes/signal.h ../common/tests/ngc.h
 
 all: $(EXE).tns
@@ -52,7 +52,7 @@ all: $(EXE).tns
 	mkdir -p $(dir $@)
 	$(GCC) $(CPPFLAGS) $(GCCFLAGS) -c $< -o $@
 
-.build/interface.o: ../version.h FORCE
+.build/common/ui.o: ../version.h FORCE
 
 .build/$(EXE).elf: $(OBJS)
 	$(LD) $^ -o $@ $(LDFLAGS)
@@ -70,7 +70,7 @@ $(INTERFACE_TEST): $(INTERFACE_TEST_SOURCES) $(INTERFACE_TEST_HEADERS)
 	mkdir -p .build/tests
 	$(HOST_CC) $(HOST_CFLAGS) -ffunction-sections -fdata-sections -Dsignal=interface_test_signal \
 		-Itests/interface_fakes -I../common/tests -I. $(INTERFACE_TEST_SOURCES) \
-		-Wl,--gc-sections -o $@
+		-Wl,--gc-sections,--wrap=open_reader -o $@
 
 clean:
 	rm -rf .build

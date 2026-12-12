@@ -43,7 +43,7 @@ build/test_config_path: common/tests/test_config_path.c common/config_path.c com
 	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -Icommon \
 		common/tests/test_config_path.c common/config_path.c common/browser.c -Wl,--wrap=mkdir -o $@
 
-build/test_error: common/tests/test_error.c common/error.c common/error.h
+build/test_error: common/tests/test_error.c common/error.c common/error.h common/language.h
 	mkdir -p build
 	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -Icommon \
 		common/tests/test_error.c common/error.c -o $@
@@ -54,13 +54,18 @@ build/test_canvas: common/tests/test_canvas.c common/tests/canvas/ui.c common/te
 		-Icommon/tests/canvas -I. -Icommon common/tests/test_canvas.c common/tests/canvas/ui.c \
 		ThemeEditor/src/ui.c common/draw.c -Wl,--gc-sections -o $@
 
-build/test_input: common/tests/test_input.c common/tests/canvas/ui.c common/tests/canvas/ngc.h common/tests/canvas/libndls.h common/ui.c common/ui.h common/draw.c common/draw.h common/language.h version.h
+build/test_input: common/tests/test_input.c common/tests/canvas/ui.c common/tests/canvas/ngc.h common/tests/canvas/libndls.h common/ui.c common/ui.h common/information.h common/draw.c common/draw.h common/language.h version.h
 	mkdir -p build
 	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
 		-Icommon/tests/canvas -I. -Icommon common/tests/test_input.c common/tests/canvas/ui.c \
 		common/draw.c -Wl,--gc-sections -o $@
 
-test: build/test_draw build/test_association build/test_browser build/test_config_path build/test_error build/test_canvas build/test_input
+build/test_settings_menu: common/tests/test_settings_menu.c common/tests/settings_menu/libndls.h common/settings_menu.c common/settings_menu.h common/resident.h common/language.h
+	mkdir -p build
+	$(HOST_CC) -std=c99 -D_DEFAULT_SOURCE -Wall -Wextra -Werror -Icommon/tests/settings_menu -Icommon \
+		common/tests/test_settings_menu.c common/settings_menu.c -o $@
+
+test: build/test_draw build/test_association build/test_browser build/test_config_path build/test_error build/test_canvas build/test_input build/test_settings_menu
 	./build/test_draw
 	./build/test_association
 	./build/test_browser
@@ -68,6 +73,7 @@ test: build/test_draw build/test_association build/test_browser build/test_confi
 	./build/test_error
 	./build/test_canvas
 	./build/test_input
+	./build/test_settings_menu
 	$(MAKE) -C nHex host-test
 	$(MAKE) -C nEdit host-test
 	$(MAKE) -C nEdit/pinyin host-test
@@ -97,4 +103,4 @@ clean:
 	$(MAKE) -C TaskManager clean
 	$(MAKE) -C nTexts clean
 	$(MAKE) -C nSee clean
-	rm -f build/test_draw build/test_association build/test_browser build/test_config_path build/test_error build/test_canvas build/test_input
+	rm -f build/test_draw build/test_association build/test_browser build/test_config_path build/test_error build/test_canvas build/test_input build/test_settings_menu

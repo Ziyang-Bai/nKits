@@ -3,6 +3,8 @@
 #include "common/ui.h"
 #include "resident.h"
 
+#include <string.h>
+
 static Gc source, graphics;
 static bool native;
 static unsigned mask;
@@ -79,6 +81,15 @@ static void text_clip(int x, int width) {
     else gui_gc_clipRect(graphics, x, 0, width, UI_HEIGHT, GC_CRO_SET);
 }
 
+static void row_u16(int x, int y, int width, int height, const uint16_t *line,
+                    gui_gc_Font size, int rgb) {
+    clip(graphics, x, y, width, height, GC_CRO_SET);
+    font(graphics, size);
+    color(graphics, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
+    draw(graphics, (char *)line, x, y + height / 2, GC_SM_MIDDLE | GC_SM_NORMAL);
+    text_clip(0, UI_WIDTH);
+}
+
 static void row_text(int x, int y, int width, int height, const char *s,
                      gui_gc_Font size, int rgb) {
     if (!native) {
@@ -87,11 +98,7 @@ static void row_text(int x, int y, int width, int height, const char *s,
     }
     uint16_t line[UI_LINE_UNITS];
     ui_utf8_to_u16(s, line, UI_LINE_UNITS);
-    clip(graphics, x, y, width, height, GC_CRO_SET);
-    font(graphics, size);
-    color(graphics, (rgb >> 16) & 255, (rgb >> 8) & 255, rgb & 255);
-    draw(graphics, (char *)line, x, y + height / 2, GC_SM_MIDDLE | GC_SM_NORMAL);
-    text_clip(0, UI_WIDTH);
+    row_u16(x, y, width, height, line, size, rgb);
 }
 
 void theme_ui_clear(const char *title) {
@@ -113,12 +120,32 @@ void theme_ui_text(int x, int y, const char *s, uint32_t rgb) {
 
 void theme_ui_row(int y, const char *s, bool selected) {
     if (selected) theme_ui_box(4, y - 2, UI_WIDTH - 8, UI_ROW_HEIGHT - 1, ui_themes[0].highlight_bg);
-    row_text(10, y - 2, 274, UI_ROW_HEIGHT - 1, s, Regular10,
+    row_text(10, y - 2, UI_WIDTH - 20, UI_ROW_HEIGHT - 1, s, Regular10,
              selected ? ui_themes[0].highlight_fg : ui_themes[0].fg);
 }
 
 void theme_ui_hint(int y, const char *s) {
-    row_text(8, y - 2, UI_WIDTH - 16, UI_ROW_HEIGHT - 1, s, Regular9, ui_themes[0].muted);
+    const char *tab = strchr(s, '\t');
+    if (!tab) {
+        row_text(8, y - 2, UI_WIDTH - 16, UI_ROW_HEIGHT - 1, s, Regular9, ui_themes[0].muted);
+        return;
+    }
+    if (!native) {
+        ui_draw_table_row(graphics, &ui_themes[0], y, s);
+        return;
+    }
+    uint16_t line[UI_LINE_UNITS];
+    ui_utf8_to_u16(s, line, UI_LINE_UNITS);
+    uint16_t *value = line;
+    while (*value && *value != '\t') ++value;
+    if (*value) *value++ = 0;
+    else value = NULL;
+    row_u16(14, y + 1, 118, UI_TABLE_ROW_HEIGHT - 1, line, Regular9, ui_themes[0].fg);
+    if (!value) {
+        ui_utf8_to_u16(tab + 1, line, UI_LINE_UNITS);
+        value = line;
+    }
+    row_u16(140, y + 1, 166, UI_TABLE_ROW_HEIGHT - 1, value, Regular9, ui_themes[0].fg);
 }
 
 void theme_ui_footer(const char *s) {

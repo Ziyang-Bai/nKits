@@ -109,7 +109,7 @@ void draw_home(Gc gc, AppState *app, int sel, int top) {
     const UiTheme *t = &ui_themes[app->theme];
     char line[160];
     int recent_count = app->recent_count > MAX_RECENTS ? MAX_RECENTS : (int)app->recent_count;
-    int total = recent_count + 2;
+    int total = recent_count + 5;
     static int logged_once = 0;
     if (sel >= total) sel = total - 1;
     if (sel < 0) sel = 0;
@@ -118,13 +118,10 @@ void draw_home(Gc gc, AppState *app, int sel, int top) {
     if (!logged_once) app_log("home", "draw begin recents=%lu sel=%d theme=%d",
                               (unsigned long)app->recent_count, sel, app->theme);
     gui_gc_begin(gc);
-    ui_draw_header(gc, t, L("nTexts阅读器", "nTexts Text Reader", "nTexts Lecteur de textes"));
-    ui_draw_row_text(gc, recent_count ? L("最近阅读", "Recent books", "Lectures récentes") :
-                     L("暂无最近阅读", "No recent books", "Aucune lecture récente"),
-                     8, UI_LIST_Y, UI_WIDTH - 16, Bold10, recent_count ? t->fg : t->muted);
+    ui_draw_header(gc, t, "nTexts");
     for (int i = 0; i < HOME_VISIBLE_ROWS && top + i < total; ++i) {
         int row = top + i;
-        int y = UI_LIST_Y + UI_ROW_HEIGHT + i * UI_ROW_HEIGHT;
+        int y = UI_LIST_Y + i * UI_ROW_HEIGHT;
         if (row < recent_count) {
             unsigned long percent = app->recents[row].file_size ?
                 (unsigned long)(((uint64_t)app->recents[row].offset * 100u) /
@@ -132,8 +129,13 @@ void draw_home(Gc gc, AppState *app, int sel, int top) {
             snprintf(line, sizeof(line), "%d. %s  %lu%%", row + 1,
                      base_name(app->recents[row].path), percent);
         } else {
-            snprintf(line, sizeof(line), "%s",
-                     row == recent_count ? TXT_HOME_BROWSE_DOCS : TXT_SETTINGS);
+            const char *items[] = {
+                TXT_HOME_BROWSE_DOCS, TXT_SETTINGS,
+                L("帮助", "Help", "Aide"),
+                L("关于", "About", "À propos"),
+                L("退出", "Exit", "Quitter")
+            };
+            snprintf(line, sizeof(line), "%s", items[row - recent_count]);
         }
         ui_draw_row(gc, t, y, line, row == sel);
     }
@@ -199,8 +201,7 @@ int browse_files(Gc gc, AppState *app, const char *data_dir, char *out, size_t o
         ui_gc_finish(gc);
         gui_gc_blit_to_screen(gc);
         if (shortcut_hints(gc, app, data_dir, SHORTCUT_BROWSER, 0, 0)) continue;
-        key = wait_key();
-        wait_release();
+        key = wait_key(0);
         if (key == 14) {
             shortcut_hints(gc, app, data_dir, SHORTCUT_BROWSER, 0, 1);
             continue;

@@ -1,4 +1,5 @@
 #include "draw.h"
+#include <string.h>
 
 const UiTheme ui_themes[3] = {
     {0xffffff, 0x111111, 0x777777, 0x005bbb, 0xd8ebff, 0x000000},
@@ -175,6 +176,29 @@ void ui_draw_row_text(Gc gc, const char *text, int x, int y, int width, gui_gc_F
     uint16_t line[UI_LINE_UNITS];
     ui_utf8_to_u16(text, line, UI_LINE_UNITS);
     centered_u16(gc, line, x, y - 2, width, UI_ROW_HEIGHT - 1, font, rgb);
+}
+
+void ui_draw_table_row(Gc gc, const UiTheme *theme, int y, const char *text) {
+    const int x = 10, width = UI_WIDTH - 20, split = 136;
+    uint16_t line[UI_LINE_UNITS];
+    ui_utf8_to_u16(text, line, UI_LINE_UNITS);
+    uint16_t *value = line;
+    while (*value && *value != '\t') ++value;
+    if (*value) *value++ = 0;
+    else value = NULL;
+    centered_u16(gc, line, x + 4, y + 1, split - x - 8, UI_TABLE_ROW_HEIGHT - 1,
+                 Regular9, theme->fg);
+    if (!value) {
+        /* The label may fill the UTF-16 buffer before the tab. */
+        const char *tab = strchr(text, '\t');
+        if (tab) {
+            ui_utf8_to_u16(tab + 1, line, UI_LINE_UNITS);
+            value = line;
+        }
+    }
+    if (value)
+        centered_u16(gc, value, split + 4, y + 1, x + width - split - 8,
+                     UI_TABLE_ROW_HEIGHT - 1, Regular9, theme->fg);
 }
 
 void ui_draw_folder_icon(Gc gc, int x, int y, int rgb) {

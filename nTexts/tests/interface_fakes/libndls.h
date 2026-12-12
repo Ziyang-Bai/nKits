@@ -3,6 +3,7 @@
 
 #include <ngc.h>
 #define Bold10 ((gui_gc_Font)266)
+#define Regular12 ((gui_gc_Font)12)
 
 #ifdef _WIN32
 #include <direct.h>
@@ -27,6 +28,9 @@ unsigned nl_ndless_rev(void);
 unsigned nl_hwsubtype(void);
 void gui_gc_begin(Gc gc);
 void gui_gc_blit_to_screen(Gc gc);
+void gui_gc_drawLine(Gc gc, int x, int y, int x2, int y2);
+int show_1numeric_input(const char *title, const char *message, const char *label,
+                        int *value, int minimum, int maximum);
 
 void enable_relative_paths(char **argv);
 scr_type_t lcd_type(void);

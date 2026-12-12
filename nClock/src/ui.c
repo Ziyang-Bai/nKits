@@ -101,9 +101,10 @@ void clock_ui_close(void) {
 /* The first key after idle wakes the display before accepting commands. */
 static unsigned input(Clock *clock, unsigned *previous, unsigned *repeat) {
     uint32_t raw = resident_seconds();
-    unsigned value = keys(), result = 0;
+    unsigned result = 0;
     clock_update(clock, raw);
     if (service) service(clock);
+    unsigned value = keys();
     if (value) {
         activity = raw;
         if (dimmed) {
@@ -118,7 +119,7 @@ static unsigned input(Clock *clock, unsigned *previous, unsigned *repeat) {
     }
     if (value != *previous) {
         *repeat = 0;
-        result = value;
+        result = value & ~*previous;
     } else if (value && ++*repeat >= 12 && !(*repeat % 3)) {
         result = value & (KEY_UP | KEY_DOWN | KEY_LEFT | KEY_RIGHT);
     }

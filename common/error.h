@@ -4,7 +4,7 @@
 #include <stddef.h>
 
 typedef struct {
-    const char *english, *chinese;
+    const char *english, *chinese, *french;
 } ErrorText;
 
 const char *error_translate(const char *error, const ErrorText *messages, size_t message_count,

@@ -1,6 +1,8 @@
 #include "ui.h"
 #include "ime.h"
-#include "../../common/ui.h"
+#include "save.h"
+#include "power.h"
+#include "../../common/language.h"
 #include "../../common/browser.h"
 
 #include <libndls.h>
@@ -20,18 +22,25 @@ int main(int argc, char **argv) {
     ui_language_init();
     bool startup = nl_isstartup();
     const char *error;
-    bool initialized = ime_init(&error);
     int status = 0;
-    if (startup) {
-        if (!initialized) status = 1;
-    } else {
-        if (!initialized) {
-            ui_message(ui_text("System Pinyin", "系统拼音", "System Pinyin"), error);
-            wait_no_key_pressed();
-        }
-        status = nconfig_run(self);
+    if (!ime_init(&error)) {
+        if (startup) status = 1;
+        else nconfig_error(error);
     }
+    if (!save_init(&error)) {
+        if (startup) status = 1;
+        else nconfig_error(error);
+    }
+    if (!power_init(&error)) {
+        if (startup) status = 1;
+        else nconfig_error(error);
+    }
+    if (!startup) status = nconfig_run(self);
     if (!startup) wait_no_key_pressed();
     ime_foreground(false);
+    if (save_retained() || power_retained()) {
+        nl_set_resident();
+        _exit(status);
+    }
     return status;
 }

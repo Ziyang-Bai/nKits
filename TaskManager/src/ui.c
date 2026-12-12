@@ -1,4 +1,5 @@
 #include "tasks.h"
+#include "common/repeat.h"
 #include "common/ui.h"
 
 #include <libndls.h>
@@ -13,6 +14,24 @@
 
 static UiCanvas canvas;
 static const UiTheme *const theme = &ui_themes[0];
+
+static const char *const help[][3] = {
+    {"Objects\tTasks and memory pools", "对象\t任务和内存池", "Objets\tTâches et pools mémoire"},
+    {"Objects\tEvent groups and queues", "对象\t事件组和队列", "Objets\tGroupes d'événements et files"},
+    {"Up / Down\tSelect item", "上 / 下\t选择项目", "Haut / Bas\tChoisir un élément"},
+    {"Left / Right\tSkip a page", "左 / 右\t翻页", "Gauche / Droite\tChanger de page"},
+    {"Enter\tOpen details", "Enter\t查看详情", "Entrée\tOuvrir les détails"},
+    {"1 / R\tRefresh list", "1 / R\t刷新列表", "1 / R\tActualiser la liste"},
+    {"Details: arrows\tPage through details", "详情：方向键\t翻页", "Détails : flèches\tChanger de page"},
+    {"Details: R\tRefresh details", "详情：R\t刷新详情", "Détails : R\tActualiser les détails"},
+    {"Details: 1\tTerminate task", "详情：1\t终止任务", "Détails : 1\tTerminer une tâche"},
+    {"Details: 1\tDelete object", "详情：1\t删除对象", "Détails : 1\tSupprimer un objet"},
+    {"Terminate / delete\tMay freeze OS", "终止 / 删除\t可能导致系统死机", "Terminer / supprimer\tRisque de blocage système"},
+    {"Terminate / delete\tMay lose data", "终止 / 删除\t可能导致数据丢失", "Terminer / supprimer\tRisque de perte de données"},
+    {"Interrupt pause\tPhysical Enter/Esc", "暂停中断\t使用实体 Enter/Esc", "Pause interruptions\tEntrée/Échap physiques"},
+    {"Physical Enter/Esc\tRestore exact prior state", "实体 Enter/Esc\t恢复先前中断状态", "Entrée/Échap physiques\tRétablir l'état exact d'avant"},
+    {"Original TaskManager\tcompu / Excale", "原版 TaskManager\tcompu / Excale", "TaskManager original\tcompu / Excale"}
+};
 
 static const char *title(unsigned kind) {
     switch (kind) {
@@ -88,17 +107,29 @@ static void present(void) {
     lcd_blit(ui_canvas_pixels(&canvas), SCR_320x240_565);
 }
 
-static unsigned key(void) {
-    for (;;) {
-        if (isKeyPressed(KEY_NSPIRE_ESC)) return 1;
-        if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_RET) ||
-            isKeyPressed(KEY_NSPIRE_CLICK)) return 2;
-        if (isKeyPressed(KEY_NSPIRE_UP)) return 3;
-        if (isKeyPressed(KEY_NSPIRE_DOWN)) return 4;
-        if (isKeyPressed(KEY_NSPIRE_1) || isKeyPressed(KEY_NSPIRE_R)) return 5;
-        if (isKeyPressed(KEY_NSPIRE_LEFT)) return 6;
-        if (isKeyPressed(KEY_NSPIRE_RIGHT)) return 7;
-        msleep(30);
+enum { BACK = 1, ACCEPT, UP, DOWN, LEFT, RIGHT, ACTION, REFRESH };
+
+static int key(KeyRepeat *repeat) {
+    for (unsigned elapsed = 0; ; elapsed = 20) {
+        int k = 0;
+        if (isKeyPressed(KEY_NSPIRE_ESC)) k = BACK;
+        else if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_RET) ||
+                 isKeyPressed(KEY_NSPIRE_CLICK)) k = ACCEPT;
+        else if (isKeyPressed(KEY_NSPIRE_UP)) k = UP;
+        else if (isKeyPressed(KEY_NSPIRE_DOWN)) k = DOWN;
+        else if (isKeyPressed(KEY_NSPIRE_1)) k = ACTION;
+        else if (isKeyPressed(KEY_NSPIRE_R)) k = REFRESH;
+        else if (isKeyPressed(KEY_NSPIRE_LEFT)) k = LEFT;
+        else if (isKeyPressed(KEY_NSPIRE_RIGHT)) k = RIGHT;
+        bool move = k >= UP && k <= RIGHT;
+        if (key_repeat(repeat, k, move, elapsed)) {
+            if (!move) {
+                wait_no_key_pressed();
+                *repeat = (KeyRepeat){0};
+            }
+            return k;
+        }
+        msleep(20);
     }
 }
 
@@ -120,11 +151,13 @@ static bool confirm(const Object *object) {
     snprintf(text, sizeof(text), "%.8s @ %08lX\n%s\n%s", object->name, (unsigned long)object->address,
         T("May freeze the OS or lose data.", "可能导致死机或数据丢失。", "Risque : blocage, perte de données."),
         T("Only act on objects you know.", "仅操作用途明确的对象。", "Objet connu uniquement."));
-    return ui_confirm(object->kind == OBJECT_TASK ?
+    bool accepted = ui_confirm(object->kind == OBJECT_TASK ?
         T("Terminate task?", "终止任务？", "Terminer la tâche ?") :
         T("Delete object?", "删除对象？", "Supprimer l'objet ?"), text,
         object->kind == OBJECT_TASK ? T("Terminate", "终止", "Terminer") : T("Delete", "删除", "Supprimer"),
         T("Cancel", "取消", "Annuler")) == 1;
+    wait_no_key_pressed();
+    return accepted;
 }
 
 static void field(unsigned *index, unsigned page, const char *label, const char *format, ...) {
@@ -192,6 +225,7 @@ static unsigned detail_fields(const Object *object, unsigned page) {
 
 static void details(Object selected) {
     unsigned page = 0;
+    KeyRepeat repeat = {0};
     for (;;) {
         Object live;
         int result = native_info(selected.kind, selected.address, &live);
@@ -209,18 +243,17 @@ static void details(Object selected) {
             T("back", "返回", "retour"));
         ui_draw_footer(canvas.gc, theme, hint);
         present();
-        unsigned k = key();
-        bool action = k == 5 && isKeyPressed(KEY_NSPIRE_1);
-        wait_no_key_pressed();
-        if (k == 1) return;
-        if ((k == 6 || k == 3) && page) --page;
-        if ((k == 7 || k == 4) && page + 1 < pages) ++page;
+        int k = key(&repeat);
+        if (k == BACK) return;
+        if ((k == LEFT || k == UP) && page) --page;
+        if ((k == RIGHT || k == DOWN) && page + 1 < pages) ++page;
+        if (k != ACTION) continue;
         const char *blocked = object_blocked(&live, native_current(), native_current());
-        if (action && blocked) {
+        if (blocked) {
             message(T("Action refused", "操作被拒绝", "Action refusée"), blocked, 0);
             continue;
         }
-        if (action && confirm(&selected)) {
+        if (confirm(&selected)) {
             result = native_action(&selected);
             message(result ? T("Action failed", "操作失败", "Échec") : T("Action complete", "操作完成", "Action terminée"), native_error(result), result);
             return;
@@ -231,6 +264,7 @@ static void details(Object selected) {
 static void listing(ObjectKind kind) {
     Object *objects = NULL;
     unsigned count = 0, selection = 0;
+    KeyRepeat repeat = {0};
     bool refresh = true;
     for (;;) {
         if (refresh) {
@@ -277,15 +311,14 @@ static void listing(ObjectKind kind) {
         ui_draw_footer(canvas.gc, theme,
             T("1/R: refresh  Enter: info  Esc: back", "1/R：刷新  Enter：详情  Esc：返回", "1/R: actu.  Enter: infos  Esc: retour"));
         present();
-        unsigned k = key();
-        wait_no_key_pressed();
-        if (k == 1) break;
-        if (k == 3 && selection) --selection;
-        if (k == 4 && selection + 1 < count) ++selection;
-        if (k == 6) selection = selection >= VISIBLE_ROWS ? selection - VISIBLE_ROWS : 0;
-        if (k == 7 && count) selection = selection + VISIBLE_ROWS < count ? selection + VISIBLE_ROWS : count - 1;
-        if (k == 5) refresh = true;
-        if (k == 2 && count) {
+        int k = key(&repeat);
+        if (k == BACK) break;
+        if (k == UP && selection) --selection;
+        if (k == DOWN && selection + 1 < count) ++selection;
+        if (k == LEFT) selection = selection >= VISIBLE_ROWS ? selection - VISIBLE_ROWS : 0;
+        if (k == RIGHT && count) selection = selection + VISIBLE_ROWS < count ? selection + VISIBLE_ROWS : count - 1;
+        if (k == ACTION || k == REFRESH) refresh = true;
+        if (k == ACCEPT && count) {
             details(objects[selection]);
             refresh = true;
         }
@@ -337,17 +370,18 @@ int task_ui(void) {
         return 1;
     }
     int selected = 0;
-    const char *categories[] = {title(0), title(1), title(2), title(3), title(4), title(5)};
+    const char *categories[] = {
+        title(0), title(1), title(2), title(3), title(4),
+        T("Help", "帮助", "Aide"), title(5), T("Exit", "退出", "Quitter")
+    };
     for (;;) {
-        selected = ui_menu(&canvas, "TaskManager", categories, 6, selected);
-        if (selected < 0) break;
+        selected = ui_menu(&canvas, "TaskManager", categories, 8, selected);
+        if (selected < 0 || selected == 7) break;
         if (selected < 4) listing((ObjectKind)selected);
         else if (selected == 4) settings();
-        else ui_about("TaskManager",
-            T("Original: compu / Excale\nIndependent native implementation",
-              "原作：compu / Excale\n独立原生实现",
-              "Original : compu / Excale\nImplémentation native indépendante"),
-            "GPL-3.0-or-later");
+        else ui_information("TaskManager",
+            T("Inspect Nucleus tasks and kernel objects.", "查看 Nucleus 任务和内核对象。", "Inspection des tâches et objets Nucleus."),
+            help, sizeof(help) / sizeof(*help), "GPL-3.0-or-later", selected == 6);
     }
     ui_canvas_close(&canvas);
     return 0;

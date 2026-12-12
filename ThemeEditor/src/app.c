@@ -4,6 +4,7 @@
 #include "resident_build.h"
 #include "version.h"
 #include "common/ui.h"
+#include "common/information.h"
 #include "common/browser.h"
 #include "common/config_path.h"
 
@@ -34,6 +35,29 @@ static unsigned native_held, native_pressed, native_hex_held;
 static int native_hex_pressed = -1;
 static char file_data[FILE_LIMIT];
 static const char title[] = "ThemeEditor";
+
+static const char *const help[][3] = {
+    {"Edit colors\tOpen selected interface", "编辑配色\t打开所选界面", "Modifier\tOuvrir l'interface choisie"},
+    {"Arrows (list)\tSelect color", "方向键（列表）\t选择颜色", "Flèches (liste)\tChoisir une couleur"},
+    {"Enter (list)\tEdit RGB", "Enter（列表）\t编辑 RGB", "Entrée (liste)\tModifier RGB"},
+    {"Left/Right\tSelect RGB channel", "左右\t选择 RGB 通道", "Gauche/Droite\tChoisir le canal RGB"},
+    {"Up/Down\tAdjust channel", "上下\t调节通道值", "Haut/Bas\tAjuster le canal"},
+    {"Shift+Up/Down\tAdjust by 10", "Shift+上下\t步进 10", "Maj+Haut/Bas\tAjuster par pas de 10"},
+    {"0-9/A-F\tEnter hex value", "0-9/A-F\t输入十六进制", "0-9/A-F\tSaisir en hexadécimal"},
+    {"Enter (RGB)\tApply value", "Enter（RGB）\t应用数值", "Entrée (RGB)\tAppliquer la valeur"},
+    {"I/R\tInvert / randomize", "I/R\t反色/随机", "I/R\tInverser / aléatoire"},
+    {"Tab\tChange color column", "Tab\t切换配色列", "Tab\tChanger de colonne"},
+    {"Menu\tColor / file actions", "Menu\t配色/文件操作", "Menu\tActions couleurs / fichiers"},
+    {"Live mode\tNative RGB dialogs", "实时模式\t系统 RGB 对话框", "Mode direct\tDialogues RGB natifs"},
+    {"Files\tOpen / save / new theme", "文件\t打开/保存/新建主题", "Fichiers\tOuvrir / sauver / créer"},
+    {"Exit\tSave; keep colors active", "退出\t保存并保留当前配色", "Quitter\tEnregistrer ; garder les couleurs"},
+    {"Options\tRestore / uninstall", "选项\t恢复原配色/卸载", "Options\tRétablir / désinstaller"},
+    {"Original\tLevak, 2013", "原版作者\tLevak，2013", "Original\tLevak, 2013"}
+};
+
+static int native_menu(const char *subtitle, const char *const *items, unsigned count, int initial);
+static void information(bool about);
+static void home(void);
 
 static void clear_native_input(void) {
     native_held = native_pressed = native_hex_held = 0;
@@ -95,15 +119,7 @@ static int menu(const char *subtitle, const char *const *items, unsigned count, 
         ui_canvas_close(&canvas);
         return choice;
     }
-    char text[256];
-    size_t used = 0;
-    int choice = initial + 1;
-    for (unsigned i = 0; i < count; ++i) {
-        int len = snprintf(text + used, sizeof(text) - used, "%u %s%s", i + 1, items[i], i + 1 == count ? "" : "  ");
-        if (len < 0 || (size_t)len >= sizeof(text) - used) return -1;
-        used += (size_t)len;
-    }
-    return numeric(subtitle, text, &choice, 1, (int)count) ? choice - 1 : -1;
+    return native_menu(subtitle, items, count, initial);
 }
 
 static int file_open(const char *path, int flags) {
@@ -304,15 +320,6 @@ static void menu_callback(void *button, unsigned command, unsigned event) {
     if (event == 0x14c0bu || event == 0x14c0du) app->request = true;
 }
 
-static void about(void) {
-    message(L("ThemeEditor / nKits\n" NKITS_VERSION " (" NKITS_COMMIT ")\n" NKITS_STAGE
-            "\nOriginal ThemeEditor: Levak, 2013.\nIndependent GPL-3.0 implementation.",
-            "ThemeEditor / nKits\n" NKITS_VERSION " (" NKITS_COMMIT ")\n" NKITS_STAGE
-            "\n原版 ThemeEditor：Levak，2013。\n独立实现，遵循 GPL-3.0 许可。",
-            "ThemeEditor / nKits\n" NKITS_VERSION " (" NKITS_COMMIT ")\n" NKITS_STAGE
-            "\nThemeEditor original : Levak, 2013.\nImplémentation indépendante GPL-3.0."));
-}
-
 static bool association_remove(void) {
     static const char path[] = "/documents/ndless/ndless.cfg.tns";
     if (!app->program[0]) return true;
@@ -340,7 +347,7 @@ static void uninstall(void) {
     const char *error;
     if (!question(L("Restore colors and remove ThemeEditor settings? Theme files are kept. Remove a startup copy yourself.", "恢复配色并移除 ThemeEditor 设置？保留主题文件；请自行移除开机启动副本。", "Rétablir les couleurs et supprimer les réglages ? Thèmes conservés. Retirez vous-même la copie de démarrage."))) return;
     if (!association_remove()) { message(L("Could not remove the theme association. Installation settings were kept.", "无法移除主题关联，已保留安装设置。", "Impossible de retirer l'association. Réglages conservés.")); return; }
-    if (!theme_platform_menu(&app->platform, false, app->menu_action, &error)) { message(error); return; }
+    if (!settings_menu(&app->platform.menu, SETTINGS_THEME, false, app->menu_action, &error)) { message(error); return; }
     memcpy(app->theme.colors, app->original, sizeof(app->original));
     theme_platform_apply(&app->platform, &app->theme);
     app->dirty = false;
@@ -362,10 +369,10 @@ static void uninstall(void) {
 
 static void options(void) {
     const char *const items[] = {L("UI", "界面", "Interface"), L("Entry", "菜单入口", "Entrée"),
-        L("Reset", "重置", "Réinitialiser"), L("Uninstall", "卸载", "Désinstaller"), L("About", "关于", "À propos")};
+        L("Reset", "重置", "Réinitialiser"), L("Uninstall", "卸载", "Désinstaller")};
     int action = 0;
     while (!app->removed) {
-        action = menu(L("Options", "选项", "Options"), items, 5, action);
+        action = menu(L("Options", "选项", "Options"), items, 4, action);
         if (action < 0) break;
         if (action == 0) {
             const char *const modes[] = {L("Both", "列表与实时", "Les deux"), L("Live", "实时", "Direct"), L("List", "列表", "Liste")};
@@ -374,11 +381,10 @@ static void options(void) {
         } else if (action == 1) {
             const char *error;
             bool enable = question(L("Enable ThemeEditor in Home > Settings? Disable removes only this entry.", "在主页 > 设置中启用 ThemeEditor？选择“否”仅移除此入口。", "Activer ThemeEditor dans Accueil > Réglages ? Non retire uniquement cette entrée."));
-            if (theme_platform_menu(&app->platform, enable, app->menu_action, &error)) app->patch = enable;
+            if (settings_menu(&app->platform.menu, SETTINGS_THEME, enable, app->menu_action, &error)) app->patch = enable;
             else message(error);
         } else if (action == 2) reset_colors();
         else if (action == 3) uninstall();
-        else if (action == 4) about();
         if (!app->removed) save_config();
     }
 }
@@ -395,7 +401,8 @@ static void transform(bool random) {
 }
 
 static void native_editor(void) {
-    const char *const home[] = {L("Colors", "颜色", "Couleurs"), L("Files", "文件", "Fichiers"), L("Options", "选项", "Options")};
+    const char *const home[] = {L("Colors", "颜色", "Couleurs"), L("Files", "文件", "Fichiers"),
+        L("Options", "选项", "Options"), L("Back", "返回", "Retour")};
     const char *const colors[] = {"RGB", L("Item", "项目", "Élément"), L("Invert", "反色", "Inverser"),
         L("Random", "随机", "Aléatoire"), L("Column", "配色列", "Colonne")};
     const char *const files[] = {L("Open", "打开", "Ouvrir"), L("Save", "保存", "Enregistrer"),
@@ -404,8 +411,8 @@ static void native_editor(void) {
     while (!app->removed) {
         char label[128];
         snprintf(label, sizeof(label), "%u/%u %.30s", app->index + 1, app->theme.count, app->theme.names[app->index]);
-        int action = menu(label, home, 3, selected);
-        if (action < 0) break;
+        int action = menu(title, home, 4, selected);
+        if (action < 0 || action == 3) break;
         selected = action;
         if (action == 0) {
             int color = 0;
@@ -480,8 +487,7 @@ static void event(void *data, struct s_ns_event *ev) {
     bool screen_saved = resident_copy_screen(app->screen);
     bool again;
     do {
-        if (app->mode == 2) drawn_editor();
-        else native_editor();
+        home();
         again = false;
         if (!app->removed) {
             if (app->dirty && !app->path[0]) save_as();
@@ -540,7 +546,7 @@ static unsigned keys(void) { return native ? native_held : matrix_keys(); }
 
 static unsigned input(unsigned *previous, unsigned *repeat) {
     unsigned value = keys(), result = 0;
-    if (value != *previous) { *repeat = 0; result = value; }
+    if (value != *previous) { *repeat = 0; result = value & ~*previous; }
     else if (value && ++*repeat >= 12 && !(*repeat % 2)) result = value & (UP | DOWN | LEFT | RIGHT);
     if (native) {
         result = native_pressed;
@@ -550,15 +556,21 @@ static unsigned input(unsigned *previous, unsigned *repeat) {
     return result;
 }
 
-static int matrix_hex_key(void) {
+static int matrix_hex_key(unsigned *previous) {
     static const t_key *const keys[] = {&KEY_NSPIRE_0, &KEY_NSPIRE_1, &KEY_NSPIRE_2, &KEY_NSPIRE_3,
         &KEY_NSPIRE_4, &KEY_NSPIRE_5, &KEY_NSPIRE_6, &KEY_NSPIRE_7, &KEY_NSPIRE_8, &KEY_NSPIRE_9,
         &KEY_NSPIRE_A, &KEY_NSPIRE_B, &KEY_NSPIRE_C, &KEY_NSPIRE_D, &KEY_NSPIRE_E, &KEY_NSPIRE_F};
-    for (int i = 0; i < 16; ++i) if (pressed(keys[i])) return i;
-    return -1;
+    unsigned held = 0;
+    int digit = -1;
+    for (int i = 0; i < 16; ++i) {
+        if (!pressed(keys[i])) continue;
+        if (!previous) return i;
+        held |= 1u << i;
+        if (digit < 0 && !(*previous & (1u << i))) digit = i;
+    }
+    if (previous) *previous = held;
+    return digit;
 }
-
-static int hex_key(void) { return native ? native_hex_pressed : matrix_hex_key(); }
 
 static void pause_ui(void) {
     if (!native) { msleep(30); return; }
@@ -576,7 +588,7 @@ static void pause_ui(void) {
     }
     switch (ev.ascii) {
     case 27: action = BACK; break;
-    case 13: action = ENTER; break;
+    case 10: case 13: action = ENTER; break;
     case 9: action = COLUMN; break;
     case 'i': case 'I': action = INVERT; break;
     case 'r': case 'R': action = RANDOM; break;
@@ -604,19 +616,100 @@ static void pause_ui(void) {
 
 static void release_keys(void) {
     if (!native) { wait_no_key_pressed(); return; }
-    while (native_held || native_hex_held || matrix_keys() || matrix_hex_key() >= 0) pause_ui();
+    while (native_held || native_hex_held || matrix_keys() || matrix_hex_key(NULL) >= 0) pause_ui();
     clear_native_input();
+}
+
+static int native_menu(const char *subtitle, const char *const *items, unsigned count, int initial) {
+    if (!count) return -1;
+    if (!theme_ui_open(true)) {
+        message(L("Cannot open the menu display.", "无法打开菜单显示界面。", "Impossible d'afficher le menu."));
+        return -1;
+    }
+    unsigned selected = initial >= 0 && (unsigned)initial < count ? (unsigned)initial : 0;
+    unsigned previous = 0, repeat = 0;
+    int result = -1;
+    release_keys();
+    for (;;) {
+        unsigned key = input(&previous, &repeat);
+        if (key & BACK) break;
+        if (key & ENTER) { result = (int)selected; break; }
+        int digit = native_hex_pressed;
+        native_hex_pressed = -1;
+        if (digit > 0 && (unsigned)digit <= count) { result = digit - 1; break; }
+        if (key & (UP | LEFT)) selected = selected ? selected - 1 : count - 1;
+        if (key & (DOWN | RIGHT)) selected = (selected + 1) % count;
+        frame(subtitle);
+        unsigned first = selected >= UI_VISIBLE_ROWS ? selected - UI_VISIBLE_ROWS + 1 : 0;
+        for (unsigned i = first; i < count && i < first + UI_VISIBLE_ROWS; ++i)
+            theme_ui_row(UI_LIST_Y + (int)(i - first) * UI_ROW_HEIGHT, items[i], i == selected);
+        theme_ui_footer(L("1-9 / Arrows: select  Enter: open  Esc: back",
+            "1-9 / 方向键选择  Enter 打开  Esc 返回",
+            "1-9 / Flèches : choisir  Entrée : ouvrir  Échap : retour"));
+        present();
+        pause_ui();
+    }
+    release_keys();
+    theme_ui_close();
+    return result;
+}
+
+static void information(bool about) {
+    const char *description = L("Edit the OS color palette.", "编辑系统配色。", "Édition des couleurs du système.");
+    unsigned count = sizeof(help) / sizeof(*help);
+    if (!native) {
+        ui_information(title, description, help, count, "GPL-3.0-or-later", about);
+        return;
+    }
+    if (!theme_ui_open(true)) {
+        message(L("Cannot open the menu display.", "无法打开菜单显示界面。", "Impossible d'afficher le menu."));
+        return;
+    }
+    unsigned help_pages = (count + UI_INFORMATION_ROWS - 1) / UI_INFORMATION_ROWS;
+    unsigned page = about ? help_pages : 0;
+    unsigned pages = ui_information_pages(count), previous = 0, repeat = 0;
+    release_keys();
+    for (;;) {
+        unsigned key = input(&previous, &repeat);
+        if (key & (BACK | ENTER | MENU)) break;
+        if (key & LEFT) page = page ? page - 1 : pages - 1;
+        if (key & (RIGHT | COLUMN)) page = (page + 1) % pages;
+        UiInformationPage data;
+        ui_information_page(&data, ui_language(), title, description, help, count, "GPL-3.0-or-later", page);
+        char heading[96], *end = heading;
+        const char *parts[] = {title, " - ", data.section, "  "};
+        for (unsigned i = 0; i < sizeof(parts) / sizeof(*parts); ++i)
+            for (const char *p = parts[i]; *p; ++p) *end++ = *p;
+        unsigned values[] = {data.page + 1, data.pages};
+        for (unsigned i = 0; i < 2; ++i) {
+            char digits[3 * sizeof(unsigned)];
+            unsigned value = values[i], n = 0;
+            do { digits[n++] = '0' + value % 10; value /= 10; } while (value);
+            while (n) *end++ = digits[--n];
+            if (!i) *end++ = '/';
+        }
+        *end = 0;
+        frame(heading);
+        for (unsigned i = 0; i < data.count; ++i)
+            theme_ui_hint(UI_LIST_Y + (int)i *
+                (page < help_pages ? UI_TABLE_ROW_HEIGHT : UI_ROW_HEIGHT), data.lines[i]);
+        theme_ui_footer(data.footer);
+        present();
+        pause_ui();
+    }
+    release_keys();
+    theme_ui_close();
 }
 
 static void picker(void) {
     uint32_t old = app->theme.colors[app->index][app->column], value = old;
     unsigned channel = 0, previous = 0, repeat = 0;
-    bool hex_held = false;
+    unsigned hex_held = 0;
     release_keys();
     for (;;) {
         unsigned key = input(&previous, &repeat);
         unsigned shift = (2 - channel) * 8, byte = (value >> shift) & 255;
-        int digit = hex_key();
+        int digit = native ? native_hex_pressed : matrix_hex_key(&hex_held);
         if (native) native_hex_pressed = -1;
         if (key & BACK) break;
         if (key & ENTER) { app->theme.colors[app->index][app->column] = value; apply(); break; }
@@ -625,10 +718,8 @@ static void picker(void) {
         unsigned step = (native ? native_shifted : pressed(&KEY_NSPIRE_SHIFT)) ? 10 : 1;
         if (key & UP) byte = byte + step < 255 ? byte + step : 255;
         if (key & DOWN) byte = byte > step ? byte - step : 0;
-        bool typed = digit >= 0 && (native || !hex_held);
-        if (typed) byte = ((byte << 4) | (unsigned)digit) & 255;
-        if ((key & (UP | DOWN)) || typed) value = (value & ~(255u << shift)) | byte << shift;
-        hex_held = digit >= 0;
+        if (digit >= 0) byte = ((byte << 4) | (unsigned)digit) & 255;
+        if ((key & (UP | DOWN)) || digit >= 0) value = (value & ~(255u << shift)) | byte << shift;
         if (key & INVERT) value ^= 0xffffff;
         if (key & RANDOM) { app->seed = app->seed * 1664525u + 1013904223u; value = app->seed & 0xffffff; }
         frame(app->theme.names[app->index]);
@@ -666,10 +757,23 @@ static void drawn_editor(void) {
         if ((key & LEFT) && offset) --offset;
         if ((key & RIGHT) && offset < 40) ++offset;
         if (key & COLUMN) { if (app->platform.stride == 2) app->column ^= 1; }
-        if (key & ENTER) picker();
+        if (key & ENTER) {
+            picker();
+            previous = repeat = 0;
+        }
         if (key & INVERT) { theme_invert(&app->theme, 0, app->theme.count, app->column); apply(); }
         if (key & RANDOM) { theme_random(&app->theme, 0, app->theme.count, app->column, &app->seed); apply(); }
-        if (key & MENU) { native_editor(); release_keys(); previous = repeat = 0; }
+        if (key & MENU) {
+            theme_ui_close();
+            native_editor();
+            if (app->removed) return;
+            if (!theme_ui_open(native)) {
+                message(L("Cannot open the editor display.", "无法打开编辑器显示界面。", "Impossible d'afficher l'éditeur."));
+                return;
+            }
+            release_keys();
+            previous = repeat = 0;
+        }
         char line[384];
         snprintf(line, sizeof(line), "ThemeEditor   %u/%u   %s%s", app->index + 1, app->theme.count,
                  app->column ? L("Color", "彩色", "Couleur") : L("B&W", "黑白", "N&B"), app->dirty ? " *" : "");
@@ -687,11 +791,31 @@ static void drawn_editor(void) {
                  app->path[0] ? app->path : L("Unsaved theme", "未保存主题", "Thème non enregistré"));
         theme_ui_hint(165, line);
         theme_ui_hint(186, L("Enter: RGB I/R: invert/random ALL Tab: column", "Enter RGB I/R 全部反色/随机 Tab 列", "Entrée RGB I/R inv./aléa TOUT Tab colonne"));
-        theme_ui_footer(L("Menu: files/options/live Esc: save + exit", "Menu 文件/选项 Esc 保存退出", "Menu : fichiers/options Échap : sauver/quitter"));
+        theme_ui_footer(L("Menu: files/options  Esc: back", "Menu 文件/选项  Esc 返回", "Menu : fichiers/options  Échap : retour"));
         present(); pause_ui();
     }
     release_keys();
     theme_ui_close();
+}
+
+static void home(void) {
+    const char *const items[] = {
+        L("Edit colors", "编辑配色", "Modifier les couleurs"),
+        L("Color and file actions", "配色与文件操作", "Actions couleurs et fichiers"),
+        L("Options", "选项", "Options"), L("Help", "帮助", "Aide"),
+        L("About", "关于", "À propos"), L("Exit", "退出", "Quitter")
+    };
+    int selected = 0;
+    while (!app->removed) {
+        selected = menu(title, items, 6, selected);
+        if (selected < 0 || selected == 5) return;
+        if (selected == 0) {
+            if (app->mode == 1 || (native && app->mode == 0)) native_editor();
+            else drawn_editor();
+        } else if (selected == 1) native_editor();
+        else if (selected == 2) options();
+        else information(selected == 4);
+    }
 }
 
 static bool originals(void) {
@@ -743,7 +867,7 @@ int app_run(int argc, char **argv) {
     app = resident_find(0x6e54484du, NKITS_BUILD_ID, sizeof(storage), &error);
     if (error) { message(error); quiet = false; return 1; }
     char config[FILENAME_MAX], legacy[FILENAME_MAX];
-    const char *documents = get_documents_dir();
+    const char *documents = config_documents(get_documents_dir());
     if (!browser_join_path(legacy, sizeof(legacy), documents, "themeeditor.cfg") ||
         !config_path(config, sizeof(config), documents, "themeeditor.cfg", legacy)) {
         message(L("Cannot move editor settings to ndless/nkits.",
@@ -799,13 +923,12 @@ int app_run(int argc, char **argv) {
         int fd = file_open(app->path, O_RDONLY);
         if (fd >= 0) { file_close(fd); load_theme(app->path); }
     }
-    if (app->patch && !theme_platform_menu(&app->platform, true, app->menu_action, &error)) message(error);
+    if (app->patch && !settings_menu(&app->platform.menu, SETTINGS_THEME, true, app->menu_action, &error)) message(error);
     if (quiet) { save_config(); return finish(fresh, 0); }
     bool screen_saved = resident_copy_screen(app->screen);
     bool again;
     do {
-        if (app->mode == 1) native_editor();
-        else drawn_editor();
+        home();
         again = false;
         if (!app->removed) {
             if (app->dirty && !app->path[0]) save_as();

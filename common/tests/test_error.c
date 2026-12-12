@@ -1,4 +1,5 @@
 #include "error.h"
+#include "language.h"
 
 #include <stdio.h>
 #include <string.h>
@@ -8,20 +9,26 @@
     return 1; \
 } } while (0)
 
+static UiLanguage language = UI_CHINESE;
+
+UiLanguage ui_language(void) {
+    return language;
+}
+
 static const ErrorText messages[] = {
-    {"backup already exists: ", "备份已存在："},
-    {"backup already exists; recover or remove ", "备份已存在，请先恢复或删除："},
-    {"read failed", "读取失败"},
-    {"journal seek failed: ", "定位日志失败："},
-    {"seek failed: ", "定位失败："},
+    {"backup already exists: ", "备份已存在：", "la sauvegarde existe déjà : "},
+    {"backup already exists; recover or remove ", "备份已存在，请先恢复或删除：", "la sauvegarde existe déjà ; restaurer ou supprimer : "},
+    {"read failed", "读取失败", "échec de lecture"},
+    {"journal seek failed: ", "定位日志失败：", "échec de positionnement du journal : "},
+    {"seek failed: ", "定位失败：", "échec de positionnement : "},
 };
 static const ErrorText operations[] = {
-    {"backup ", "备份："},
-    {"install ", "安装新文件："},
-    {"restore ", "恢复原文件："},
-    {"journal ", "日志："},
-    {"source ", "源文件："},
-    {"temporary file ", "临时文件："},
+    {"backup ", "备份：", "sauvegarde : "},
+    {"install ", "安装新文件：", "installation : "},
+    {"restore ", "恢复原文件：", "restauration : "},
+    {"journal ", "日志：", "journal : "},
+    {"source ", "源文件：", "source : "},
+    {"temporary file ", "临时文件：", "fichier temporaire : "},
 };
 
 static const char *translate(const char *error, char *text, size_t capacity) {
@@ -98,6 +105,16 @@ int main(void) {
     CHECK(translate("cannot open file: second", other, sizeof(other)) == other);
     CHECK(!strcmp(text, "读取失败：first"));
     CHECK(!strcmp(other, "无法打开文件：second"));
+    language = UI_ENGLISH;
+    CHECK(translate(cases[0].error, text, sizeof(text)) == cases[0].error);
+    language = UI_FRENCH;
+    CHECK(!strcmp(translate("cannot open file: errno 2 /documents/a.tns", text, sizeof(text)),
+                  "impossible d’ouvrir le fichier : errno 2 /documents/a.tns"));
+    CHECK(!strcmp(translate("backup already exists: /documents/a", text, sizeof(text)),
+                  "la sauvegarde existe déjà : /documents/a"));
+    CHECK(!strcmp(translate("install write failed: disk; original restored", text, sizeof(text)),
+                  "installation : échec d’écriture : disk ; fichier d’origine restauré"));
+    CHECK(!strcmp(translate("journal read failed", text, sizeof(text)), "journal : échec de lecture"));
     puts("error translation tests passed");
     return 0;
 }

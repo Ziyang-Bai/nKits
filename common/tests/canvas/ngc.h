@@ -2,6 +2,7 @@
 #define NKITS_CANVAS_TEST_NGC_H
 
 #include <stdint.h>
+#include <libndls.h>
 
 typedef void **Gc;
 typedef enum { Regular9 = 9, Regular10 = 10, Regular11 = 11, Bold12 = 268 } gui_gc_Font;

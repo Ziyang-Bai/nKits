@@ -5,6 +5,7 @@
 #include "library.h"
 #include "reader.h"
 #include "settings.h"
+#include "../common/ui.h"
 #include <libndls.h>
 #include <stdio.h>
 #include <string.h>
@@ -16,6 +17,8 @@ int ntexts_app_main(int argc, char **argv) {
     char data_dir[512], selected[512];
     int sel = 0;
     int home_top = 0;
+    UiLanguage language = ui_language_init();
+    app_locale = language == UI_CHINESE ? 0 : language == UI_FRENCH ? 2 : 1;
     shortcut_hints_reset();
     app_log("startup", "enter argc=%d", argc);
     enable_relative_paths(argv);
@@ -35,8 +38,9 @@ int ntexts_app_main(int argc, char **argv) {
         return 1;
     }
     app_log("startup", "storage dir=%s", data_dir);
-    storage_load_app(&app, data_dir);
+    if (!storage_load_app(&app, data_dir)) app.locale = app_locale;
     app_locale = app.locale;
+    ui_language_set(app_locale == 0 ? UI_CHINESE : app_locale == 2 ? UI_FRENCH : UI_ENGLISH);
     if (storage_prune_recents(&app)) {
         app_log("startup", "pruned invalid recents");
         if (!storage_save_app(&app, data_dir))
@@ -61,14 +65,13 @@ int ntexts_app_main(int argc, char **argv) {
         int home_action;
         draw_home(gc, &app, sel, home_top);
         if (shortcut_hints(gc, &app, data_dir, SHORTCUT_HOME, 0, 0)) continue;
-        key = wait_key();
-        wait_release();
+        key = wait_key(0);
         if (key == 14) {
             shortcut_hints(gc, &app, data_dir, SHORTCUT_HOME, 0, 1);
             continue;
         }
         recent_count = app.recent_count > MAX_RECENTS ? MAX_RECENTS : (int)app.recent_count;
-        total = recent_count + 2;
+        total = recent_count + 5;
         home_action = sel - recent_count;
         home_path[0] = 0;
         if (key != 1 && key != 2 && sel < recent_count)
@@ -99,9 +102,13 @@ int ntexts_app_main(int argc, char **argv) {
                 if (browse_files(gc, &app, data_dir, selected, sizeof(selected))) {
                     open_reader(selected, gc, &app, data_dir);
                 }
-            } else {
+            } else if (sel == recent_count + 1) {
                 settings_menu(gc, &app, data_dir, NULL);
-            }
+            } else if (sel == recent_count + 2) {
+                usage_page(gc, &app);
+            } else if (sel == recent_count + 3) {
+                about_page(gc, &app);
+            } else break;
         } else if (key == 7) {
             memset(selected, 0, sizeof(selected));
             if (browse_files(gc, &app, data_dir, selected, sizeof(selected))) {
@@ -109,7 +116,7 @@ int ntexts_app_main(int argc, char **argv) {
             }
         } else if (key == 6) break;
         recent_count = app.recent_count > MAX_RECENTS ? MAX_RECENTS : (int)app.recent_count;
-        total = recent_count + 2;
+        total = recent_count + 5;
         if (key != 1 && key != 2) {
             if (home_path[0]) {
                 for (int i = 0; i < recent_count; ++i)

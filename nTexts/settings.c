@@ -82,6 +82,7 @@ static int run_settings_item(Gc gc, AppState *app, const char *data_dir, Reader 
             return -1;
         }
         app_locale = app->locale;
+        ui_language_set(app_locale == 0 ? UI_CHINESE : app_locale == 2 ? UI_FRENCH : UI_ENGLISH);
     } else {
         uint32_t old_disabled = app->shortcut_hints_disabled;
         app->shortcut_hints_disabled = !old_disabled;
@@ -134,7 +135,7 @@ int settings_menu(Gc gc, AppState *app, const char *data_dir, Reader *r) {
         ui_draw_footer(gc, t, L("1-8直达 左右/Enter更改 Esc返回", "1-8 select L/R/Enter change Esc back", "1-8 choisir G/D/Enter modifier Esc retour"));
         ui_gc_finish(gc);
         gui_gc_blit_to_screen(gc);
-        key = wait_key(); wait_release();
+        key = wait_key(0);
         if (key == 1) sel = sel > 0 ? sel - 1 : 7;
         else if (key == 2) sel = sel < 7 ? sel + 1 : 0;
         else if (key >= 21 && key <= 28) {

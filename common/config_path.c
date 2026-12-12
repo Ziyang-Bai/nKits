@@ -4,6 +4,13 @@
 #include <errno.h>
 #include <stdio.h>
 #include <sys/stat.h>
+#include <string.h>
+
+const char *config_documents(const char *documents) {
+    if (documents && (!strcmp(documents, "/") || !strcmp(documents, "/documents/") ||
+                      !strcmp(documents, "/documents"))) return "/documents";
+    return documents;
+}
 
 static bool make_directory(const char *path) {
     struct stat status;

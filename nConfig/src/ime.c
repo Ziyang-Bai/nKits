@@ -42,7 +42,7 @@ static bool request(PinyinSystemAction action, const char **error) {
 
 static bool settings_path(char path[FILENAME_MAX], const char **error) {
     char legacy[FILENAME_MAX];
-    const char *documents = get_documents_dir();
+    const char *documents = config_documents(get_documents_dir());
     if (!browser_join_path(legacy, sizeof(legacy), documents, "nconfig.cfg") ||
         !config_path(path, FILENAME_MAX, documents, "nconfig.cfg", legacy))
         return fail("Could not prepare system input settings", error);

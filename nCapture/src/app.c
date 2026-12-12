@@ -60,6 +60,17 @@ static Capture storage;
 static Gc frame_source;
 static int preview_frame(Capture *capture);
 
+static const char *const help[][3] = {
+    {"Ctrl+.\tCapture OS screen", "Ctrl+.\t截取当前系统画面", "Ctrl+.\tCapturer l'écran système"},
+    {"Preview: Enter\tSave As", "预览：Enter\t另存为", "Aperçu : Entrée\tEnregistrer sous"},
+    {"Preview: Esc\tClose without saving", "预览：Esc\t关闭，不保存", "Aperçu : Échap\tFermer sans enregistrer"},
+    {"Save again\tKeep another copy", "重复保存\t同一截图另存一份", "Enregistrer encore\tGarder une autre copie"},
+    {"Output defaults\tSet folder and filename", "默认输出\t设置文件夹和文件名", "Sortie par défaut\tChoisir dossier et nom"},
+    {"Last save\tPaths and errors", "保存详情\t查看路径和错误", "Dernière sauvegarde\tChemins et erreurs"},
+    {"Exit\tHotkey stays active", "退出界面\t快捷键仍然生效", "Quitter\tRaccourci toujours actif"},
+    {"Original nCapture\tLevak, 2013", "原版 nCapture\tLevak，2013", "nCapture original\tLevak, 2013"}
+};
+
 static const CaptureIo io = {
     resident_open, resident_write, resident_close, resident_remove, resident_errno,
     resident_rename
@@ -397,11 +408,12 @@ int app_run(void) {
                         "Hotkey: off", "快捷键：关", "Raccourci : inactif"),
                     ui_text("Output defaults", "默认输出", "Sortie par défaut"),
                     ui_text("Last save", "保存详情", "Dernière sauvegarde"),
+                    ui_text("Help", "帮助", "Aide"),
                     ui_text("About", "关于", "À propos"),
-                    ui_text("Back", "返回", "Retour")
+                    ui_text("Exit", "退出", "Quitter")
                 };
-                selected = ui_menu(&canvas, "nCapture", items, 5, selected);
-                if (selected < 0 || selected == 4) break;
+                selected = ui_menu(&canvas, "nCapture", items, 6, selected);
+                if (selected < 0 || selected == 5) break;
                 if (selected == 0) {
                     char text[96];
                     int enabled = capture->enabled;
@@ -427,8 +439,9 @@ int app_run(void) {
                     char text[3200];
                     status(capture, text, sizeof(text));
                     ui_message("nCapture", text);
-                } else if (selected == 3)
-                    ui_about("nCapture", "Copyright (c) 2013 Levak", "LGPL-2.0-or-later");
+                } else ui_information("nCapture", ui_text(
+                    "Screenshots of the OS display.", "系统屏幕截图。", "Captures de l'écran système."),
+                    help, sizeof(help) / sizeof(*help), "LGPL-2.0-or-later", selected == 4);
             }
             ui_canvas_close(&canvas);
         }

@@ -16,14 +16,22 @@ TEST_KEY(KEY_NSPIRE_3, 12); TEST_KEY(KEY_NSPIRE_4, 13);
 TEST_KEY(KEY_NSPIRE_5, 14); TEST_KEY(KEY_NSPIRE_6, 15);
 TEST_KEY(KEY_NSPIRE_7, 16); TEST_KEY(KEY_NSPIRE_8, 17);
 TEST_KEY(KEY_NSPIRE_9, 18);
+TEST_KEY(KEY_NSPIRE_MENU, 19);
+TEST_KEY(KEY_NSPIRE_R, 20);
 #undef TEST_KEY
 bool test_key_pressed(t_key key);
 #define isKeyPressed(key) test_key_pressed(key)
 void msleep(unsigned milliseconds);
 void wait_no_key_pressed(void);
 #define SCR_320x240_565 0
+#define SCR_320x240_4 1
+#define SCR_TYPE_INVALID -1
+extern bool is_cx2;
+int lcd_type(void);
+bool lcd_init(int type);
 void lcd_blit(void *pixels, int mode);
 bool nl_hassyscall(const void *entry);
+unsigned nl_ndless_rev(void);
 const uint16_t *get_res_string(unsigned table, unsigned index);
 void show_msgbox(const char *title, const char *body);
 int show_msgbox_2b(const char *title, const char *body, const char *first, const char *second);

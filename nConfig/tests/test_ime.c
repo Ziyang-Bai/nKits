@@ -197,6 +197,7 @@ static void test_options(void) {
     PinyinOptions value = {true, 0};
     for (unsigned i = 0; i < PINYIN_FUZZY_COUNT; ++i) value.fuzzy |= pinyin_fuzzy_pairs[i].flag;
     setting("# note\r\nsystem_pinyin=1 # switch\r\nvendor.flag=keep\r\n"
+        "skip_save_confirmation=1 # native documents\r\n"
         "pinyin_abbreviation=0 # abbreviation\r\npinyin_fuzzy_z_zh=0\r\n");
     CHECK(ime_set_options(value, &error));
     expect_options(value);
@@ -228,6 +229,13 @@ static void test_options(void) {
     expect_saved_options(value);
     CHECK(ime_set_options(live, &error));
     expect_saved_options(live);
+    Config cfg = {0};
+    const char *saved;
+    size_t saved_length;
+    CHECK(config_load(&cfg, path));
+    CHECK(config_get(&cfg, "skip_save_confirmation", &saved, &saved_length) &&
+        saved_length == 1 && saved[0] == '1');
+    config_free(&cfg);
 }
 
 static void test_options_failure(void) {

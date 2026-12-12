@@ -40,8 +40,8 @@ static gui_gc_Font selected_font;
 static int selected_color, clip_x, clip_y, clip_w, clip_h;
 static int char_width = 1;
 static int keys[96];
-static unsigned key_count, key_pos;
-static int key_held, allow_exhaustion;
+static unsigned key_count, key_pos, hold_ms[96];
+static int key_held, releasing, allow_exhaustion;
 static jmp_buf exhausted;
 static void (*fatal_handler)(int);
 static int input_accepted;
@@ -51,6 +51,16 @@ static Gc gc = &gc_token;
 static const char *documents = ".";
 static char opened_path[512];
 static unsigned opened_count;
+static UiLanguage selected_language = UI_ENGLISH;
+static UiLanguage os_language = UI_ENGLISH;
+
+UiLanguage ui_language_init(void) { return selected_language = os_language; }
+void ui_language_set(UiLanguage language) { selected_language = language; }
+void ui_information(const char *program, const char *description,
+                    const char *const help[][3], unsigned count,
+                    const char *license, bool about) {
+    (void)program; (void)description; (void)help; (void)count; (void)license; (void)about;
+}
 
 /* Keep the actual interface and draw.c paths; only the device boundary is fake. */
 void gui_gc_begin(Gc canvas) {
@@ -70,6 +80,9 @@ void gui_gc_setFont(Gc canvas, gui_gc_Font font) { (void)canvas; selected_font =
 void gui_gc_setColorRGB(Gc canvas, int red, int green, int blue) {
     (void)canvas;
     selected_color = (red << 16) | (green << 8) | blue;
+}
+void gui_gc_drawLine(Gc canvas, int x, int y, int x2, int y2) {
+    (void)canvas; (void)x; (void)y; (void)x2; (void)y2;
 }
 void gui_gc_fillRect(Gc canvas, int x, int y, int width, int height) {
     (void)canvas;
@@ -114,6 +127,7 @@ void gui_gc_drawString(Gc canvas, char *text, int x, int y, gui_gc_StringMode mo
 }
 
 int isKeyPressed(int key) {
+    if (releasing) return 0;
     if (key_pos == key_count) {
         if (allow_exhaustion) longjmp(exhausted, 1);
         fprintf(stderr, "interface did not return after %u keys\n", key_count);
@@ -123,11 +137,19 @@ int isKeyPressed(int key) {
     key_held = 1;
     return 1;
 }
-int any_key_pressed(void) {
-    if (key_held) { ++key_pos; key_held = 0; }
-    return 0;
+int any_key_pressed(void) { return key_held; }
+void msleep(unsigned milliseconds) {
+    if (releasing) {
+        releasing = 0;
+    } else if (key_held) {
+        if (hold_ms[key_pos] > milliseconds) hold_ms[key_pos] -= milliseconds;
+        else {
+            ++key_pos;
+            key_held = 0;
+            releasing = 1;
+        }
+    }
 }
-void msleep(unsigned milliseconds) { (void)milliseconds; }
 unsigned nl_ndless_rev(void) { return 123; }
 unsigned nl_hwsubtype(void) { return 7; }
 const char *get_documents_dir(void) { return documents; }
@@ -153,7 +175,14 @@ void gui_gc_setRegion(Gc canvas, int x, int y, int w, int h, int a, int b, int c
     (void)canvas; (void)x; (void)y; (void)w; (void)h;
     (void)a; (void)b; (void)c; (void)d;
 }
-int open_reader(const char *path, Gc canvas, AppState *app, const char *directory) {
+int show_1numeric_input(const char *title, const char *message, const char *label,
+                        int *value, int minimum, int maximum) {
+    (void)title; (void)message; (void)label; (void)value; (void)minimum; (void)maximum;
+    return 0;
+}
+
+int __real_open_reader(const char *path, Gc canvas, AppState *app, const char *directory);
+int __wrap_open_reader(const char *path, Gc canvas, AppState *app, const char *directory) {
     BookState book = {0};
     (void)canvas; (void)directory;
     snprintf(opened_path, sizeof(opened_path), "%s", path);
@@ -162,15 +191,14 @@ int open_reader(const char *path, Gc canvas, AppState *app, const char *director
     storage_touch_recent(app, &book);
     return 1;
 }
-int reader_apply_layout(Reader *reader, int changed) { (void)reader; (void)changed; return 1; }
-int reader_reindex(Reader *reader) { (void)reader; return 1; }
 
 static void start(const int *events, unsigned count) {
     assert(count <= sizeof(keys) / sizeof(keys[0]));
     memcpy(keys, events, count * sizeof(keys[0]));
     key_count = count;
     key_pos = frame_count = 0;
-    key_held = allow_exhaustion = 0;
+    memset(hold_ms, 0, sizeof(hold_ms));
+    key_held = releasing = allow_exhaustion = 0;
     char_width = 1;
     app_locale = 1;
 }
@@ -261,39 +289,13 @@ static int errors(void) {
     return 1;
 }
 
-static int usage(void) {
-    static const int events[] = {KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_RIGHT,
-        KEY_NSPIRE_DOWN, KEY_NSPIRE_LEFT, KEY_NSPIRE_LEFT, KEY_NSPIRE_RIGHT,
-        KEY_NSPIRE_RIGHT, KEY_NSPIRE_RIGHT, KEY_NSPIRE_RIGHT, KEY_NSPIRE_DOWN,
-        KEY_NSPIRE_LEFT, KEY_NSPIRE_ESC};
-    static const int pages[] = {0, 0, 0, 1, 1, 0, 0, 1, 2, 3, 3, 3, 2};
-    static const char *titles[] = {"Home and reading", "Search and bookmarks",
-        "Go to and settings", "Shortcut hints"};
-    AppState app;
-    storage_app_defaults(&app);
-    app.theme = 1;
-    start(events, sizeof(events) / sizeof(events[0]));
-    char_width = 12;
-    usage_page(gc, &app);
-    CHECK(frame_count == 13 && key_pos == key_count);
-    for (unsigned i = 0; i < frame_count; ++i) {
-        CHECK(themed(i, 1, Regular9));
-        CHECK(text_is(&frames[i].text[0], titles[pages[i]]));
-    }
-    CHECK(!same_body(0, 1) && !same_body(1, 2));
-    CHECK(same_body(0, 5) && same_body(0, 6));
-    CHECK(same_body(3, 7) && !same_body(3, 4));
-    CHECK(same_body(8, 12) && same_body(9, 10));
-    return 1;
-}
 
 static int hints(const char *directory) {
     static const int events[] = {KEY_NSPIRE_LEFT, KEY_NSPIRE_RIGHT, KEY_NSPIRE_DOWN,
         KEY_NSPIRE_DOWN, KEY_NSPIRE_RIGHT, KEY_NSPIRE_DOWN, KEY_NSPIRE_UP,
         KEY_NSPIRE_LEFT, KEY_NSPIRE_ESC};
-    static const char *first[] = {"Up/Down: select a book or action", "Up/Down: select a book or action",
-        "Enter: open selection, resume reading", "0: browse Documents", "(-): open settings",
-        "H: open shortcut hints", "H: open shortcut hints", "(-): open settings", "0: browse Documents"};
+    static const char *first[] = {"Up/Down", "Up/Down", "Enter", "Enter", "Enter",
+                                  "Enter", "Enter", "Up/Down", "Up/Down"};
     static const int close[] = {KEY_NSPIRE_RET};
     static const int disable[] = {KEY_NSPIRE_0};
     static const int fail[] = {KEY_NSPIRE_0, KEY_NSPIRE_RET};
@@ -308,10 +310,21 @@ static int hints(const char *directory) {
     CHECK(shortcut_hints(gc, &app, directory, SHORTCUT_HOME, 0, 0) == 1);
     CHECK(frame_count == 9 && key_pos == key_count);
     for (unsigned i = 0; i < frame_count; ++i) {
-        CHECK(themed(i, 2, Regular9));
+        CHECK(frames[i].background == ui_themes[2].bg && frames[i].count == 20);
+        CHECK(frames[i].text[0].font == Bold12 && frames[i].text[0].color == ui_themes[2].fg);
+        for (unsigned j = 1; j + 1 < frames[i].count; ++j) {
+            DrawnText *cell = &frames[i].text[j];
+            int x = j % 2 ? 14 : 140, width = j % 2 ? 118 : 166;
+            int y = UI_LIST_Y + (int)((j - 1) / 2) * UI_TABLE_ROW_HEIGHT;
+            CHECK(cell->font == Regular9 && cell->color == ui_themes[2].fg);
+            CHECK(cell->x == x && cell->y == y + UI_TABLE_ROW_HEIGHT / 2);
+            CHECK(cell->clip_x == x && cell->clip_w == width);
+            CHECK(cell->clip_y == y + 1 && cell->clip_h == UI_TABLE_ROW_HEIGHT - 1);
+        }
+        CHECK(frames[i].text[19].font == Regular9 && frames[i].text[19].color == ui_themes[2].muted);
         CHECK(text_is(&frames[i].text[1], first[i]));
     }
-    CHECK(frames[0].count == 10 && frames[5].count == 9);
+    CHECK(text_is(&frames[0].text[2], "Select book or action"));
     CHECK(same_body(0, 1) && same_body(5, 6));
     start(close, 1);
     CHECK(shortcut_hints(gc, &app, directory, SHORTCUT_HOME, 0, 0) == 0 && frame_count == 0);
@@ -376,6 +389,7 @@ static int list_position(void) {
                            "06", "07", "08", "09", "10", "11"};
     static const int enter[] = {KEY_NSPIRE_ENTER};
     static const int back[] = {KEY_NSPIRE_ESC};
+    static const int scroll[] = {KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_ENTER};
     AppState app;
     int sel = 10, top = 3;
     storage_app_defaults(&app);
@@ -387,6 +401,11 @@ static int list_position(void) {
     CHECK(choose_list_rows(gc, &app, "Menu", items, NULL, 0, 12, -1, &sel, &top) == -1);
     CHECK(sel == 10 && top == 3 && text_is(&frames[0].text[1], "03"));
     CHECK(highlighted(0, "10"));
+    start(scroll, 3);
+    hold_ms[0] = 450;
+    hold_ms[1] = 100;
+    CHECK(choose_list_rows(gc, &app, "Menu", items, NULL, 0, 12, -1, &sel, &top) == 1);
+    CHECK(sel == 1 && top == 0 && highlighted(3, "01"));
     return 1;
 }
 
@@ -397,6 +416,7 @@ static int settings_position(const char *directory) {
         KEY_NSPIRE_ESC, KEY_NSPIRE_ESC};
     static const int input_cancel[] = {KEY_NSPIRE_4, KEY_NSPIRE_ENTER,
         KEY_NSPIRE_ESC, KEY_NSPIRE_ESC};
+    static const int toggle[] = {KEY_NSPIRE_DOWN, KEY_NSPIRE_RIGHT, KEY_NSPIRE_ESC};
     AppState app;
     storage_app_defaults(&app);
     CHECK(chapter_rules_add(&app.chapter_rules, pattern) == 1);
@@ -410,6 +430,11 @@ static int settings_position(const char *directory) {
     CHECK(settings_menu(gc, &app, directory, NULL) == 0);
     CHECK(key_pos == key_count && frame_count == 4 && app.chapter_rules.count == 0);
     CHECK(highlighted(2, "Add rule") && highlighted(3, "4. Chapter rules: 0"));
+    int margin = app.margin_choice;
+    start(toggle, 3);
+    hold_ms[0] = hold_ms[1] = 450;
+    CHECK(settings_menu(gc, &app, directory, NULL) == 0);
+    CHECK(app.margin_choice == !margin && frame_count == 4);
     return 1;
 }
 
@@ -442,11 +467,38 @@ static int directories(const char *directory) {
     return 1;
 }
 
+static int reading(const char *directory) {
+    static const int events[] = {KEY_NSPIRE_RIGHT, KEY_NSPIRE_DOWN, KEY_NSPIRE_ESC};
+    char path[512], data_dir[512];
+    AppState app;
+    FILE *file;
+    CHECK(storage_init(data_dir, sizeof(data_dir)));
+    CHECK(browser_join_path(path, sizeof(path), directory, "pages.txt"));
+    file = fopen(path, "wb");
+    CHECK(file);
+    for (int i = 0; i < 60; ++i) CHECK(fprintf(file, "%02d\n", i) > 0);
+    CHECK(fclose(file) == 0);
+    storage_app_defaults(&app);
+    app.shortcut_hints_disabled = 1;
+    app.font_choice = 0;
+    debug_set_runtime(gc, &app, SCR_320x240_565);
+    start(events, 3);
+    hold_ms[0] = hold_ms[1] = 450;
+    CHECK(__real_open_reader(path, gc, &app, data_dir));
+    CHECK(key_pos == key_count && frame_count >= 5);
+    CHECK(text_is(&frames[frame_count - 3].text[0], "20"));
+    CHECK(text_is(&frames[frame_count - 1].text[0], "22"));
+    start(events + 2, 1);
+    CHECK(__real_open_reader(path, gc, &app, data_dir));
+    CHECK(text_is(&frames[0].text[0], "22"));
+    return 1;
+}
+
 static int home_position(const char *directory) {
-    static const int browse[] = {KEY_NSPIRE_UP, KEY_NSPIRE_UP, KEY_NSPIRE_ENTER,
+    static const int browse[] = {KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_ENTER,
         KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN,
         KEY_NSPIRE_ENTER, KEY_NSPIRE_ESC};
-    static const int settings[] = {KEY_NSPIRE_UP, KEY_NSPIRE_0,
+    static const int settings[] = {KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_0,
         KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN,
         KEY_NSPIRE_ENTER, KEY_NSPIRE_ESC};
     static const int recent[] = {KEY_NSPIRE_DOWN, KEY_NSPIRE_0,
@@ -484,7 +536,71 @@ static int home_position(const char *directory) {
         CHECK(opened_count == 1 && !strcmp(opened_path, path));
         CHECK(highlighted(frame_count - 1, labels[i]));
     }
+    {
+        char *direct_argv[] = {"nTexts.tns", path, NULL};
+        static const int back[] = {KEY_NSPIRE_ESC};
+        snprintf(path, sizeof(path), "%s/c.txt", root);
+        opened_count = 0;
+        start(back, 1);
+        CHECK(ntexts_app_main(2, direct_argv) == 0);
+        CHECK(opened_count == 1 && !strcmp(opened_path, path));
+        CHECK(frame_count == 0 && key_pos == 0);
+    }
     documents = directory;
+    return 1;
+}
+
+static int home_actions(const char *directory) {
+    static const int exit[] = {KEY_NSPIRE_UP, KEY_NSPIRE_ENTER};
+    static const int help[] = {KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_ENTER, KEY_NSPIRE_ESC};
+    static const int about[] = {KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN,
+        KEY_NSPIRE_ENTER, KEY_NSPIRE_ESC};
+    static const int esc[] = {KEY_NSPIRE_ESC};
+    const int *events[] = {exit, help, about, esc};
+    const unsigned counts[] = {2, 4, 5, 1};
+    const char *labels[][4] = {
+        {"退出", "帮助", "关于", "0浏览文档"},
+        {"Exit", "Help", "About", "0 Browse files"},
+        {"Quitter", "Aide", "À propos", "0 Parcourir les fichiers"}
+    };
+    const UiLanguage languages[] = {UI_CHINESE, UI_ENGLISH, UI_FRENCH};
+    AppState app;
+    char data_dir[600];
+    char *argv[] = {"nTexts.tns", NULL};
+    documents = directory;
+    CHECK(storage_init(data_dir, sizeof(data_dir)));
+    for (unsigned locale = 0; locale < 3; ++locale) {
+        for (unsigned action = 0; action < 4; ++action) {
+            storage_app_defaults(&app);
+            app.locale = locale;
+            app.shortcut_hints_disabled = 1;
+            CHECK(storage_save_app(&app, data_dir));
+            start(events[action], counts[action]);
+            CHECK(ntexts_app_main(1, argv) == 0 && key_pos == key_count);
+            CHECK(selected_language == languages[locale]);
+            CHECK(highlighted(frame_count - 1, labels[locale][action]));
+        }
+    }
+    {
+        static const int back[] = {KEY_NSPIRE_ESC, KEY_NSPIRE_ESC};
+        char root[600], state_dir[600];
+        const char *browse[] = {"0 Browse files", "0浏览文档", "0 Parcourir les fichiers"};
+        const uint32_t locales[] = {1, 0, 2};
+        for (unsigned language = 0; language < 3; ++language) {
+            snprintf(root, sizeof(root), "%s/default-language-%u", directory, language);
+            CHECK(mkdir(root, 0777) == 0);
+            documents = root;
+            os_language = (UiLanguage)language;
+            start(back, 2);
+            CHECK(ntexts_app_main(1, argv) == 0 && key_pos == key_count);
+            CHECK(selected_language == os_language);
+            CHECK(highlighted(frame_count - 1, browse[language]));
+            CHECK(storage_init(state_dir, sizeof(state_dir)));
+            CHECK(storage_load_app(&app, state_dir) && app.locale == locales[language]);
+        }
+        os_language = UI_ENGLISH;
+        documents = directory;
+    }
     return 1;
 }
 
@@ -515,9 +631,9 @@ static int fatal(void) {
 int main(int argc, char **argv) {
     if (argc != 2) return 2;
     documents = argv[1];
-    if (!messages() || !errors() || !usage() || !hints(argv[1]) || !inputs() ||
+    if (!messages() || !errors() || !hints(argv[1]) || !inputs() ||
         !list_position() || !settings_position(argv[1]) || !directories(argv[1]) ||
-        !home_position(argv[1]) || !fatal()) return 1;
+        !reading(argv[1]) || !home_position(argv[1]) || !home_actions(argv[1]) || !fatal()) return 1;
     puts("nTexts interface tests passed");
     return 0;
 }
