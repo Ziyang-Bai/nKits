@@ -23,15 +23,18 @@ typedef enum {
     INPUT_RELOAD,
     INPUT_MENU,
     INPUT_EXIT,
-    INPUT_CHARACTER
+    INPUT_CHARACTER,
+    INPUT_SYMBOLS,
+    INPUT_MODIFIERS,
+    INPUT_CAPS_LOCK,
+    INPUT_UNSUPPORTED
 } InputAction;
 
 typedef struct {
     InputAction action;
-    uint8_t character;
+    uint32_t character;
 } InputEvent;
 
 InputEvent input_read(void);
-void input_wait(void);
 
 #endif

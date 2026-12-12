@@ -34,6 +34,10 @@ TextEncoding text_buffer_encoding(const TextBuffer *buffer);
 
 size_t text_buffer_size(const TextBuffer *buffer);
 bool text_buffer_get(const TextBuffer *buffer, size_t offset, uint8_t *value);
+/* Resize *data to hold a copy of the range, leaving it intact on failure. */
+bool text_buffer_copy(TextBuffer *buffer, size_t offset, size_t length, uint8_t **data);
+bool text_buffer_replace(TextBuffer *buffer, size_t offset, size_t removed,
+                         const uint8_t *data, size_t length);
 bool text_buffer_insert(TextBuffer *buffer, size_t offset, uint8_t value);
 bool text_buffer_insert_span(TextBuffer *buffer, size_t offset, const uint8_t *data, size_t length);
 bool text_buffer_delete(TextBuffer *buffer, size_t offset, size_t length);

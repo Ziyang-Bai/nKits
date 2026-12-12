@@ -449,6 +449,10 @@ int pinyin_run(ImeHost *host, const PinyinOptions *options) {
         pinyin_view(&state, options, &view);
         host->draw(host->context, &view);
         event = host->read(host->context);
+        if (event.action == INPUT_MODIFIERS || event.action == INPUT_CAPS_LOCK) {
+            if (!host->forward(host->context, event)) return 0;
+            continue;
+        }
         input.character = event.action == INPUT_CHARACTER ? event.character : 0;
         switch (event.action) {
             case INPUT_NONE: input.action = PINYIN_ACTION_NONE; break;

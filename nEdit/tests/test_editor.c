@@ -104,14 +104,13 @@ static bool test_edit_navigation_and_save(void) {
     CHECK(text_buffer_save(&buffer));
     CHECK(expect_file(OUTPUT_PATH, "alpha\nbeta!\n   \ngamma"));
 
-    editor.cursor_offset = text_buffer_size(&buffer);
+    CHECK(editor_move(&editor, EDIT_MOVE_DOCUMENT_END));
     memset(long_line, 'x', sizeof(long_line) - 1);
     long_line[sizeof(long_line) - 1] = '\0';
     for (index = 0; index < sizeof(long_line) - 1; ++index)
         CHECK(editor_insert_character(&editor, (uint32_t)long_line[index]));
     CHECK(text_buffer_delete(&buffer, editor.cursor_offset - 10, 10));
-    editor.cursor_offset -= 10;
-    editor_ensure_visible(&editor);
+    CHECK(editor_move(&editor, EDIT_MOVE_DOCUMENT_END));
 
     text_buffer_close(&buffer);
     remove(INPUT_PATH);
@@ -392,6 +391,111 @@ static bool test_unicode_columns(void) {
     return true;
 }
 
+static bool test_selection(void) {
+    static const char text[] = "a中b\nc\ndef";
+    TextBuffer buffer;
+    Editor editor;
+    size_t start;
+
+    CHECK(write_fixture(INPUT_PATH, text));
+    CHECK(text_buffer_open(&buffer, INPUT_PATH));
+    editor_init(&editor, &buffer);
+    CHECK(editor_move(&editor, EDIT_MOVE_RIGHT));
+    CHECK(editor_select(&editor, EDIT_MOVE_RIGHT));
+    CHECK(!editor_selected(&editor, 0) && editor_selected(&editor, 1));
+    CHECK(editor_selected(&editor, 3) && !editor_selected(&editor, 4));
+    CHECK(editor_select(&editor, EDIT_MOVE_RIGHT));
+    CHECK(editor_selection(&editor, &start) == 4 && start == 1);
+    CHECK(editor_move(&editor, EDIT_MOVE_LEFT));
+    CHECK(editor.cursor_offset == 1 && !editor_selected(&editor, 1));
+    CHECK(editor_select(&editor, EDIT_MOVE_LEFT));
+    CHECK(!editor_select(&editor, EDIT_MOVE_LEFT));
+    CHECK(editor_selected(&editor, 0) && !editor_selected(&editor, 1));
+    CHECK(editor_select(&editor, EDIT_MOVE_RIGHT));
+    CHECK(!editor_selected(&editor, 0));
+    CHECK(editor_select(&editor, EDIT_MOVE_RIGHT));
+    CHECK(editor_move(&editor, EDIT_MOVE_RIGHT));
+    CHECK(editor.cursor_offset == 4 && !editor_selected(&editor, 1));
+    CHECK(editor_select(&editor, EDIT_MOVE_DOWN));
+    CHECK(editor_select(&editor, EDIT_MOVE_DOWN));
+    CHECK(editor_column(&editor) == 2 && editor_selected(&editor, 5));
+    CHECK(!editor_go_to_line(&editor, "4") && editor_selected(&editor, 6));
+    CHECK(!editor_insert_character(&editor, 0xd800));
+    CHECK(!editor_insert_span(&editor, (const uint8_t *)"x", SIZE_MAX));
+    CHECK(!text_buffer_modified(&buffer) && expect_buffer(&buffer, text));
+    CHECK(editor_selection(&editor, &start) == 6 && start == 4);
+    CHECK(editor_insert_character(&editor, 0x03b1));
+    CHECK(expect_buffer(&buffer, "a中αf"));
+    CHECK(editor.cursor_offset == 6 && editor_column(&editor) == 3);
+    CHECK(editor_select(&editor, EDIT_MOVE_DOCUMENT_HOME));
+    CHECK(editor_backspace(&editor));
+    CHECK(expect_buffer(&buffer, "f") && editor.cursor_offset == 0);
+    editor_select_all(&editor);
+    CHECK(editor_delete(&editor));
+    CHECK(expect_buffer(&buffer, "") && !editor_selected(&editor, 0));
+    editor_select_all(&editor);
+    CHECK(!editor_backspace(&editor) && !editor_delete(&editor));
+    text_buffer_close(&buffer);
+    remove(INPUT_PATH);
+    return true;
+}
+
+static bool test_selection_gap(void) {
+    static const uint8_t bytes[] = {'a', 0, 'b', '\n', 'c'};
+    uint8_t *copy = NULL;
+    TextBuffer buffer;
+    Editor editor;
+
+    CHECK(write_fixture(INPUT_PATH, "a\nc"));
+    CHECK(text_buffer_open(&buffer, INPUT_PATH));
+    editor_init(&editor, &buffer);
+    CHECK(editor_move(&editor, EDIT_MOVE_RIGHT));
+    CHECK(editor_insert_span(&editor, bytes + 1, 2));
+    CHECK(text_buffer_copy(&buffer, 0, sizeof(bytes), &copy));
+    CHECK(!memcmp(copy, bytes, sizeof(bytes)));
+    CHECK(!text_buffer_copy(&buffer, 1, sizeof(bytes), &copy));
+    CHECK(!memcmp(copy, bytes, sizeof(bytes)));
+    editor_select_all(&editor);
+    CHECK(editor_insert_tab(&editor));
+    CHECK(expect_buffer(&buffer, "    "));
+    editor_select_all(&editor);
+    CHECK(editor_insert_newline(&editor));
+    CHECK(expect_buffer(&buffer, "\n") && editor.preferred_column == 0);
+    editor_select_all(&editor);
+    CHECK(editor_insert_span(&editor, copy, sizeof(bytes)));
+    CHECK(editor_go_to_line(&editor, "2"));
+    CHECK(editor_insert_character(&editor, '!'));
+    CHECK(text_buffer_copy(&buffer, 0, sizeof(bytes) + 1, &copy));
+    CHECK(!memcmp(copy, "a\0b\n!c", sizeof(bytes) + 1));
+    free(copy);
+    text_buffer_close(&buffer);
+    remove(INPUT_PATH);
+    return true;
+}
+
+static bool test_selection_viewport(void) {
+    TextBuffer buffer;
+    Editor editor;
+
+    CHECK(write_fixture(INPUT_PATH, "one\ntwo\nthree\nfour\nfive"));
+    CHECK(text_buffer_open(&buffer, INPUT_PATH));
+    editor_init(&editor, &buffer);
+    editor.visible_rows = 2;
+    CHECK(editor_move(&editor, EDIT_MOVE_END));
+    CHECK(editor_select(&editor, EDIT_MOVE_DOCUMENT_END));
+    CHECK(editor.top_offset > 3);
+    CHECK(editor_insert_span(&editor, (const uint8_t *)"\n2\n3\n4\nlong", 11));
+    CHECK(expect_buffer(&buffer, "one\n2\n3\n4\nlong"));
+    CHECK(editor.top_offset == 8 && editor_column(&editor) == 4);
+    CHECK(editor_select(&editor, EDIT_MOVE_UP));
+    CHECK(editor_go_to_line(&editor, "2"));
+    CHECK(editor_insert_character(&editor, 'x'));
+    CHECK(expect_buffer(&buffer, "one\nx2\n3\n4\nlong"));
+    text_buffer_close(&buffer);
+    remove(INPUT_PATH);
+    return true;
+}
+
 static bool test_measured_viewport(void) {
     TextBuffer buffer;
     Editor editor;
@@ -418,6 +522,7 @@ int main(void) {
     if (!test_edit_navigation_and_save() || !test_empty_file() ||
         !test_create_arbitrary_extension() || !test_unicode_edit_and_save() ||
         !test_utf8_boundaries() || !test_malformed_bytes() || !test_unicode_columns() ||
+        !test_selection() || !test_selection_gap() || !test_selection_viewport() ||
         !test_measured_viewport()) return 1;
     puts("PASS nEdit: UTF-8 editing, navigation, viewport, safe save");
     return 0;

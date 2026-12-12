@@ -1,6 +1,7 @@
 #include "engine.h"
 #include "system.h"
 #include "common/browser.h"
+#include "common/config_path.h"
 
 #include <libndls.h>
 #include <stdio.h>
@@ -10,7 +11,7 @@
 static PinyinOptions load_options(void) {
     PinyinOptions options = {0};
     char path[FILENAME_MAX];
-    if (!browser_join_path(path, sizeof(path), get_documents_dir(),
+    if (!browser_join_path(path, sizeof(path), config_documents(get_documents_dir()),
                            "ndless/nkits/nconfig.cfg")) return options;
     cfg_open_file(path);
     const char *value = cfg_get(PINYIN_ABBREVIATION_KEY);

@@ -45,12 +45,7 @@ static size_t gap_size(const TextBuffer *buffer) {
     return buffer->gap_end - buffer->gap_start;
 }
 
-static bool move_gap(TextBuffer *buffer, size_t offset) {
-    size_t size = text_buffer_size(buffer);
-    if (offset > size) {
-        set_error(buffer, "text offset is outside buffer");
-        return false;
-    }
+static void move_gap(TextBuffer *buffer, size_t offset) {
     if (offset < buffer->gap_start) {
         size_t amount = buffer->gap_start - offset;
         memmove(buffer->data + buffer->gap_end - amount, buffer->data + offset, amount);
@@ -62,7 +57,6 @@ static bool move_gap(TextBuffer *buffer, size_t offset) {
         buffer->gap_start += amount;
         buffer->gap_end += amount;
     }
-    return true;
 }
 
 static bool ensure_gap(TextBuffer *buffer, size_t required) {
@@ -73,7 +67,7 @@ static bool ensure_gap(TextBuffer *buffer, size_t required) {
 
     if (gap_size(buffer) >= required) return true;
     size = text_buffer_size(buffer);
-    if (required > SIZE_MAX - size - NEDIT_INITIAL_GAP) {
+    if (size > SIZE_MAX - NEDIT_INITIAL_GAP || required > SIZE_MAX - size - NEDIT_INITIAL_GAP) {
         set_error(buffer, "text buffer size overflow");
         return false;
     }
@@ -298,15 +292,60 @@ bool text_buffer_get(const TextBuffer *buffer, size_t offset, uint8_t *value) {
     return true;
 }
 
-bool text_buffer_insert_span(TextBuffer *buffer, size_t offset, const uint8_t *data, size_t length) {
-    if (!buffer || (!data && length != 0) || !move_gap(buffer, offset) ||
-        !ensure_gap(buffer, length)) return false;
-    if (length != 0) {
-        memcpy(buffer->data + buffer->gap_start, data, length);
-        buffer->gap_start += length;
-        buffer->modified = true;
+bool text_buffer_copy(TextBuffer *buffer, size_t offset, size_t length, uint8_t **data) {
+    size_t size = text_buffer_size(buffer);
+    size_t before = 0;
+    uint8_t *copy;
+    if (!buffer || !data) return false;
+    if (offset > size || length > size - offset) {
+        set_error(buffer, "text offset is outside buffer");
+        return false;
     }
+    if (!length) return true;
+    copy = realloc(*data, length);
+    if (!copy) {
+        set_error(buffer, "not enough memory to copy text");
+        return false;
+    }
+    if (offset < buffer->gap_start) {
+        before = buffer->gap_start - offset;
+        if (before > length) before = length;
+        memcpy(copy, buffer->data + offset, before);
+    }
+    if (length > before)
+        memcpy(copy + before, buffer->data + offset + before + gap_size(buffer), length - before);
+     *data = copy;
     return true;
+}
+
+bool text_buffer_replace(TextBuffer *buffer, size_t offset, size_t removed,
+                         const uint8_t *data, size_t length) {
+    size_t size = text_buffer_size(buffer);
+    size_t end;
+    if (!buffer || (!data && length)) return false;
+    if (offset > size) {
+        set_error(buffer, "text offset is outside buffer");
+        return false;
+    }
+    if (removed > size - offset) {
+        set_error(buffer, "delete range is outside text");
+        return false;
+    }
+    if (length > removed && !ensure_gap(buffer, length - removed)) return false;
+
+    /* Move only the bytes between the gap and the replaced range. */
+    end = offset + removed;
+    if (buffer->gap_start < offset) move_gap(buffer, offset);
+    else if (buffer->gap_start > end) move_gap(buffer, end);
+    buffer->gap_end += end - buffer->gap_start;
+    if (length) memcpy(buffer->data + offset, data, length);
+    buffer->gap_start = offset + length;
+    if (length || removed) buffer->modified = true;
+    return true;
+}
+
+bool text_buffer_insert_span(TextBuffer *buffer, size_t offset, const uint8_t *data, size_t length) {
+    return text_buffer_replace(buffer, offset, 0, data, length);
 }
 
 bool text_buffer_insert(TextBuffer *buffer, size_t offset, uint8_t value) {
@@ -314,18 +353,7 @@ bool text_buffer_insert(TextBuffer *buffer, size_t offset, uint8_t value) {
 }
 
 bool text_buffer_delete(TextBuffer *buffer, size_t offset, size_t length) {
-    size_t size;
-    if (!buffer || !move_gap(buffer, offset)) return false;
-    size = text_buffer_size(buffer);
-    if (length > size - offset) {
-        set_error(buffer, "delete range is outside text");
-        return false;
-    }
-    if (length != 0) {
-        buffer->gap_end += length;
-        buffer->modified = true;
-    }
-    return true;
+    return text_buffer_replace(buffer, offset, length, NULL, 0);
 }
 
 static bool destination_exists(const char *path) {

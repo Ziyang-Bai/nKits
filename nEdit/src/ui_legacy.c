@@ -1,10 +1,11 @@
 #include "ui.h"
-#include "version.h"
 #include "settings.h"
 #include "ime_ui.h"
 #include "common/ui.h"
 #include "common/association.h"
-#include "common/browser.h"
+#include "common/browser_ui.h"
+#include "common/editor_keys.h"
+#include "common/editor_symbols.h"
 
 #include <libndls.h>
 #include <nspireio/nspireio.h>
@@ -14,27 +15,49 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define UI_PROGRAM "nEdit-Legacy"
+#include "information.h"
+
+#define L(en, zh, fr) ui_text(en, zh, fr)
+
 #define TEXT_X 36
 #define BODY_Y 32
 #define BODY_ROW_HEIGHT 10
 #define VISIBLE_COLUMNS ((SCREEN_WIDTH - TEXT_X) / NIO_CHAR_WIDTH)
-#define BROWSER_VISIBLE_ROWS 20
 
 /* NspireIO's RGB565 buffer is private; capture its lcd_blit presentation. */
 static UiCanvas composition_canvas;
 static const ImeView *frame_composition;
+static const char *frame_title, *frame_status, *frame_footer, *frame_encoding;
 
 void __real_lcd_blit(void *buffer, scr_type_t buffer_type);
 
 void __wrap_lcd_blit(void *buffer, scr_type_t buffer_type) {
-    if (!frame_composition || buffer_type != SCR_320x240_565) {
+    if ((!frame_composition && !frame_title) || buffer_type != SCR_320x240_565) {
         __real_lcd_blit(buffer, buffer_type);
         return;
     }
     ui_canvas_begin(&composition_canvas);
     memcpy(ui_canvas_pixels(&composition_canvas), buffer,
            SCREEN_WIDTH * SCREEN_HEIGHT * sizeof(uint16_t));
-    ime_ui_draw(composition_canvas.gc, frame_composition);
+    if (frame_title) {
+        Gc gc = composition_canvas.gc;
+        const UiTheme *theme = &ui_themes[0];
+        ui_fill(gc, 0, 0, SCREEN_WIDTH, 27, theme->bg);
+        ui_fill(gc, 0, 212, SCREEN_WIDTH, 28, theme->bg);
+        ui_draw_text_clipped(gc, frame_title, 2, 0, 316, Regular9, theme->fg);
+        ui_draw_text_clipped(gc, frame_status, 2, 13, 316, Regular9, theme->muted);
+        if (!frame_composition) {
+            ui_draw_text_clipped(gc, frame_footer, 2, 212, 316, Regular9, theme->muted);
+            ui_draw_text_clipped(gc, frame_encoding, 2, 225, 316, Regular9, theme->muted);
+        }
+    }
+    if (frame_composition) {
+        ime_ui_draw(composition_canvas.gc, frame_composition);
+        if (frame_title)
+            ui_draw_text_clipped(composition_canvas.gc, L("Flag next  1-5 choose  Esc clear", "Flag 换页　1-5 选择　Esc 清除", "Flag suivant  1-5 choisir  Esc effacer"),
+                                 2, 220, 316, Regular9, ui_themes[0].muted);
+    }
     ui_canvas_end(&composition_canvas);
     __real_lcd_blit(ui_canvas_pixels(&composition_canvas), SCR_320x240_565);
 }
@@ -45,66 +68,70 @@ static void draw_text(int x, int y, const char *text, int background, int foregr
 
 typedef struct {
     uint32_t value;
-    const char *name;
+    const char *name, *chinese, *french;
     uint8_t rows[7];
 } Symbol;
 
 static const Symbol symbols[] = {
-    {0x03b1, "alpha",   {0,0,13,18,18,18,13}},
-    {0x03b2, "beta",    {12,18,18,28,18,18,28}},
-    {0x03b3, "gamma",   {0,0,17,17,10,4,4}},
-    {0x03b4, "delta",   {6,8,4,14,17,17,14}},
-    {0x03b5, "epsilon", {0,0,14,16,12,16,14}},
-    {0x03b6, "zeta",    {31,2,4,8,16,14,2}},
-    {0x03b7, "eta",     {0,0,22,25,17,1,1}},
-    {0x03b8, "theta",   {14,17,17,31,17,17,14}},
-    {0x03b9, "iota",    {0,4,0,4,4,4,6}},
-    {0x03ba, "kappa",   {0,0,18,20,24,20,18}},
-    {0x03bb, "lambda",  {16,8,8,12,10,18,17}},
-    {0x03bc, "mu",      {0,0,18,18,18,29,16}},
-    {0x03bd, "nu",      {0,0,17,17,18,20,8}},
-    {0x03be, "xi",      {14,16,14,8,14,1,14}},
-    {0x03bf, "omicron", {0,0,14,17,17,17,14}},
-    {0x03c0, "pi",      {0,0,31,10,10,10,11}},
-    {0x03c1, "rho",     {0,14,17,17,30,16,16}},
-    {0x03c3, "sigma",   {0,0,15,18,17,17,14}},
-    {0x03c4, "tau",     {0,0,31,4,4,4,3}},
-    {0x03c5, "upsilon", {0,0,17,17,17,17,14}},
-    {0x03c6, "phi",     {4,4,14,21,21,14,4}},
-    {0x03c7, "chi",     {0,17,10,4,10,17,0}},
-    {0x03c8, "psi",     {4,21,21,21,14,4,4}},
-    {0x03c9, "omega",   {0,0,17,17,21,21,10}},
-    {0x0393, "Gamma",   {31,16,16,16,16,16,16}},
-    {0x0394, "Delta",   {4,4,10,10,17,17,31}},
-    {0x0398, "Theta",   {14,17,17,21,17,17,14}},
-    {0x039b, "Lambda",  {4,4,10,10,17,17,17}},
-    {0x039e, "Xi",      {31,0,0,14,0,0,31}},
-    {0x03a0, "Pi",      {31,17,17,17,17,17,17}},
-    {0x03a3, "Sigma",   {31,16,8,4,8,16,31}},
-    {0x03a6, "Phi",     {4,14,21,21,21,14,4}},
-    {0x03a8, "Psi",     {21,21,21,14,4,4,4}},
-    {0x03a9, "Omega",   {14,17,17,17,10,10,27}},
-    {0x00b0, "degree",  {6,9,9,6,0,0,0}},
-    {0x00b1, "plus/minus", {0,4,4,31,4,0,31}},
-    {0x00b2, "squared", {12,2,4,8,14,0,0}},
-    {0x00b3, "cubed",   {12,2,4,2,12,0,0}},
-    {0x00d7, "multiply",{0,17,10,4,10,17,0}},
-    {0x00f7, "divide",  {0,4,0,31,0,4,0}},
-    {0x221a, "square root", {0,7,4,4,20,12,4}},
-    {0x221e, "infinity",{0,0,10,21,21,10,0}},
-    {0x2264, "less/equal", {2,4,8,16,8,4,31}},
-    {0x2265, "greater/equal", {8,4,2,1,2,4,31}},
-    {0x2260, "not equal", {0,2,31,4,31,8,0}},
-    {0x2248, "approximate", {0,9,22,0,9,22,0}},
-    {0x222b, "integral",{6,8,8,8,8,8,16}},
-    {0x2202, "partial", {12,2,1,15,17,17,14}},
-    {0x2207, "nabla",   {31,17,17,10,10,4,4}},
-    {0x2211, "sum",     {31,16,8,4,8,16,31}},
-    {0x220f, "product", {31,10,10,10,10,10,10}},
-    {0x2190, "left arrow", {0,4,8,31,8,4,0}},
-    {0x2192, "right arrow", {0,4,2,31,2,4,0}},
-    {0x21d2, "implies", {0,4,2,31,2,31,4}},
-    {0x00b7, "middle dot", {0,0,0,4,0,0,0}}
+    {0x03b1, "alpha", "alpha", "alpha",   {0,0,13,18,18,18,13}},
+    {0x03b2, "beta", "beta", "beta",    {12,18,18,28,18,18,28}},
+    {0x03b3, "gamma", "gamma", "gamma",   {0,0,17,17,10,4,4}},
+    {0x03b4, "delta", "delta", "delta",   {6,8,4,14,17,17,14}},
+    {0x03b5, "epsilon", "epsilon", "epsilon", {0,0,14,16,12,16,14}},
+    {0x03b6, "zeta", "zeta", "zeta",    {31,2,4,8,16,14,2}},
+    {0x03b7, "eta", "eta", "eta",     {0,0,22,25,17,1,1}},
+    {0x03b8, "theta", "theta", "theta",   {14,17,17,31,17,17,14}},
+    {0x03b9, "iota", "iota", "iota",    {0,4,0,4,4,4,6}},
+    {0x03ba, "kappa", "kappa", "kappa",   {0,0,18,20,24,20,18}},
+    {0x03bb, "lambda", "lambda", "lambda",  {16,8,8,12,10,18,17}},
+    {0x03bc, "mu", "mu", "mu",      {0,0,18,18,18,29,16}},
+    {0x03bd, "nu", "nu", "nu",      {0,0,17,17,18,20,8}},
+    {0x03be, "xi", "xi", "xi",      {14,16,14,8,14,1,14}},
+    {0x03bf, "omicron", "omicron", "omicron", {0,0,14,17,17,17,14}},
+    {0x03c0, "pi", "pi", "pi",      {0,0,31,10,10,10,11}},
+    {0x03c1, "rho", "rho", "rho",     {0,14,17,17,30,16,16}},
+    {0x03c3, "sigma", "sigma", "sigma",   {0,0,15,18,17,17,14}},
+    {0x03c4, "tau", "tau", "tau",     {0,0,31,4,4,4,3}},
+    {0x03c5, "upsilon", "upsilon", "upsilon", {0,0,17,17,17,17,14}},
+    {0x03c6, "phi", "phi", "phi",     {4,4,14,21,21,14,4}},
+    {0x03c7, "chi", "chi", "chi",     {0,17,10,4,10,17,0}},
+    {0x03c8, "psi", "psi", "psi",     {4,21,21,21,14,4,4}},
+    {0x03c9, "omega", "omega", "omega",   {0,0,17,17,21,21,10}},
+    {0x0393, "Gamma", "Gamma", "Gamma",   {31,16,16,16,16,16,16}},
+    {0x0394, "Delta", "Delta", "Delta",   {4,4,10,10,17,17,31}},
+    {0x0398, "Theta", "Theta", "Theta",   {14,17,17,21,17,17,14}},
+    {0x039b, "Lambda", "Lambda", "Lambda",  {4,4,10,10,17,17,17}},
+    {0x039e, "Xi", "Xi", "Xi",      {31,0,0,14,0,0,31}},
+    {0x03a0, "Pi", "Pi", "Pi",      {31,17,17,17,17,17,17}},
+    {0x03a3, "Sigma", "Sigma", "Sigma",   {31,16,8,4,8,16,31}},
+    {0x03a6, "Phi", "Phi", "Phi",     {4,14,21,21,21,14,4}},
+    {0x03a8, "Psi", "Psi", "Psi",     {21,21,21,14,4,4,4}},
+    {0x03a9, "Omega", "Omega", "Omega",   {14,17,17,17,10,10,27}},
+    {0x00b0, "degree", "度", "degré",  {6,9,9,6,0,0,0}},
+    {0x00b1, "plus/minus", "正负号", "plus/moins", {0,4,4,31,4,0,31}},
+    {0x00b2, "squared", "平方", "carré", {12,2,4,8,14,0,0}},
+    {0x00b3, "cubed", "立方", "cube",   {12,2,4,2,12,0,0}},
+    {0x00d7, "multiply", "乘号", "multiplication",{0,17,10,4,10,17,0}},
+    {0x00f7, "divide", "除号", "division",  {0,4,0,31,0,4,0}},
+    {0x221a, "square root", "平方根", "racine carrée", {0,7,4,4,20,12,4}},
+    {0x221e, "infinity", "无穷", "infini",{0,0,10,21,21,10,0}},
+    {0x2264, "less/equal", "小于等于", "inférieur ou égal", {2,4,8,16,8,4,31}},
+    {0x2265, "greater/equal", "大于等于", "supérieur ou égal", {8,4,2,1,2,4,31}},
+    {0x2260, "not equal", "不等于", "différent", {0,2,31,4,31,8,0}},
+    {0x2248, "approximate", "约等于", "environ", {0,9,22,0,9,22,0}},
+    {0x222b, "integral", "积分", "intégrale",{6,8,8,8,8,8,16}},
+    {0x2202, "partial", "偏导数", "dérivée partielle", {12,2,1,15,17,17,14}},
+    {0x2207, "nabla", "梯度", "nabla",   {31,17,17,10,10,4,4}},
+    {0x2211, "sum", "求和", "somme",     {31,16,8,4,8,16,31}},
+    {0x220f, "product", "连乘", "produit", {31,10,10,10,10,10,10}},
+    {0x2190, "left arrow", "左箭头", "flèche gauche", {0,4,8,31,8,4,0}},
+    {0x2192, "right arrow", "右箭头", "flèche droite", {0,4,2,31,2,4,0}},
+    {0x21d2, "implies", "蕴含", "implique", {0,4,2,31,2,31,4}},
+    {0x00b7, "middle dot", "中点", "point médian", {0,0,0,4,0,0,0}},
+    {0x2148, "imaginary unit", "虚数单位", "unité imaginaire", {2,0,6,4,4,8,12}},
+    {0x212f, "Euler's number", "自然常数", "nombre d'Euler", {0,0,14,17,30,16,14}},
+    {0x02b3, "radians", "弧度", "radians", {20,24,16,16,0,0,0}},
+    {0x1d4d, "gradians", "百分度", "grades", {12,20,12,4,24,0,0}}
 };
 
 static void draw_character(int x, int y, uint32_t value, int bg, int fg) {
@@ -130,16 +157,13 @@ static void draw_character(int x, int y, uint32_t value, int bg, int fg) {
     draw_text(x, y, text, bg, fg);
 }
 
-static const char *base_name(const char *path) {
-    const char *slash = strrchr(path, '/');
-    return slash ? slash + 1 : path;
-}
-
 bool ui_init(Ui *ui) {
     if (!ui) return false;
+    ui_language_init();
     ui->initialized = false;
     ui->left_x = 0;
     ui->composition = NULL;
+    ui->modifiers = 0;
     if (!nio_scrbuf_init()) return false;
     ui->initialized = true;
     nio_scrbuf_clear();
@@ -178,26 +202,33 @@ static void draw_editor_row(Ui *ui, Editor *editor, size_t line_offset, size_t l
     draw_text(2, y, number, NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
     for (column = 0; column < ui->left_x && offset < line_end; ++column)
         offset += editor_character_at(editor, offset, &value);
+    if (column < ui->left_x) return;
     for (column = 0; column < VISIBLE_COLUMNS; ++column) {
-        size_t logical_column = ui->left_x + column;
-        bool cursor = cursor_line == line_offset && cursor_column == logical_column;
-        int background = cursor ? NIO_COLOR_BLUE : NIO_COLOR_WHITE;
-        int foreground = cursor ? NIO_COLOR_WHITE : NIO_COLOR_BLACK;
+        bool cursor = cursor_line == line_offset && cursor_column == ui->left_x + column;
+        bool selected = editor_selected(editor, offset);
+        int x = TEXT_X + (int)column * NIO_CHAR_WIDTH;
+        int background = selected ? NIO_COLOR_LIGHTBLACK : cursor ? NIO_COLOR_BLUE : NIO_COLOR_WHITE;
+        int foreground = selected || cursor ? NIO_COLOR_WHITE : NIO_COLOR_BLACK;
+        bool end = offset == line_end;
         value = ' ';
-        if (offset < line_end) offset += editor_character_at(editor, offset, &value);
-        draw_character(TEXT_X + (int)column * 6, y, value, background, foreground);
+        if (!end) offset += editor_character_at(editor, offset, &value);
+        draw_character(x, y, value, background, foreground);
+        if (cursor && selected) nio_vram_fill(x, y, 1, 8, NIO_COLOR_WHITE);
+        if (end) break;
     }
 }
 
 void ui_draw(Ui *ui, Editor *editor, const char *message,
-             bool caps_lock, bool sticky_keys) {
+             bool caps_lock, unsigned modifiers) {
     TextBuffer *buffer;
     size_t size;
     size_t line_offset;
     size_t line_number;
     size_t cursor_line, cursor_column;
     unsigned row;
-    char text[128];
+    char text[128], title[128], status[128], footer[128], encoding[128];
+    const char *ctrl = modifiers & EDITOR_CTRL ? "Ctrl " : "";
+    const char *shift = modifiers & EDITOR_SHIFT ? "Shift " : "";
     bool done = false;
     bool composing;
 
@@ -207,10 +238,10 @@ void ui_draw(Ui *ui, Editor *editor, const char *message,
                  ui->composition->count);
     if (composing) {
         if (!composition_canvas.gc && !ui_canvas_open(&composition_canvas)) {
-            ui_message("Input method", "Not enough memory for candidates");
+            ui_message(L("Input method", "输入法", "Méthode de saisie"), L("Not enough memory for candidates", "候选字内存不足", "Mémoire insuffisante pour les candidats"));
             return;
         }
-    } else if (!ui->composition && composition_canvas.gc) ui_canvas_close(&composition_canvas);
+    } else if (!ui->composition && ui_language() == UI_ENGLISH && composition_canvas.gc) ui_canvas_close(&composition_canvas);
     editor->visible_rows = composing ? (NEDIT_COMPOSITION_Y - BODY_Y) / BODY_ROW_HEIGHT :
                                       NEDIT_VISIBLE_ROWS;
     editor_ensure_visible(editor);
@@ -224,16 +255,13 @@ void ui_draw(Ui *ui, Editor *editor, const char *message,
         ui->left_x = cursor_column - VISIBLE_COLUMNS + 1;
     nio_vram_fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, NIO_COLOR_WHITE);
 
-    snprintf(text, sizeof(text), "nEdit-Legacy - %.15s", base_name(text_buffer_path(buffer)));
+    snprintf(text, sizeof(text), "nEdit-Legacy - %.14s", browser_base_name(text_buffer_path(buffer)));
     draw_text(2, 1, text, NIO_COLOR_WHITE, NIO_COLOR_BLACK);
-    draw_text(202, 1, ui->composition ? "PY" : "INS",
-              NIO_COLOR_WHITE, NIO_COLOR_BLUE);
-    if (sticky_keys)
-        draw_text(226, 1, "STKY", NIO_COLOR_WHITE, NIO_COLOR_BLUE);
-    if (caps_lock)
-        draw_text(258, 1, "CAPS", NIO_COLOR_WHITE, NIO_COLOR_BLUE);
+    snprintf(text, sizeof(text), "%s%s%s%s", ctrl, shift, caps_lock ? "CAPS " : "",
+             ui->composition ? "PY" : "INS");
+    draw_text(178, 1, text, NIO_COLOR_WHITE, NIO_COLOR_BLUE);
     if (text_buffer_modified(buffer))
-        draw_text(290, 1, "MOD", NIO_COLOR_WHITE, NIO_COLOR_LIGHTRED);
+        draw_text(298, 1, "MOD", NIO_COLOR_WHITE, NIO_COLOR_LIGHTRED);
 
     snprintf(text, sizeof(text), "Ln:%lu Col:%lu UTF-8 Off:%lu Size:%lu",
              (unsigned long)editor_line_number(editor),
@@ -270,9 +298,25 @@ void ui_draw(Ui *ui, Editor *editor, const char *message,
     snprintf(text, sizeof(text), "Disk:%s  Flag next input method",
              text_encoding_name(text_buffer_encoding(buffer)));
     draw_text(2, 232, text, NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
+    if (ui_language() != UI_ENGLISH &&
+        (composition_canvas.gc || ui_canvas_open(&composition_canvas))) {
+        snprintf(title, sizeof(title), "nEdit-Legacy - %.15s  %s%s",
+                 browser_base_name(text_buffer_path(buffer)), ui->composition ? "PY" : "INS",
+                 text_buffer_modified(buffer) ? L(" MOD", " 已修改", " MOD") : "");
+        snprintf(status, sizeof(status), L("%s%s%sLn:%lu Col:%lu Off:%lu Size:%lu", "%s%s%s行:%lu 列:%lu 偏移:%lu 大小:%lu", "%s%s%sLig:%lu Col:%lu Pos:%lu Taille:%lu"),
+                 ctrl, shift, caps_lock ? L("CAPS ", "大写 ", "MAJ ") : "",
+                 (unsigned long)editor_line_number(editor), (unsigned long)(cursor_column + 1),
+                 (unsigned long)editor->cursor_offset, (unsigned long)size);
+        snprintf(footer, sizeof(footer), "%s", message && message[0] ? message :
+                 L("Ctrl+S save/back  Menu actions  Esc home", "Ctrl+S 保存/主页　Menu 操作　Esc 主页", "Ctrl+S enr./accueil  Menu actions  Esc accueil"));
+        snprintf(encoding, sizeof(encoding), L("Disk:%s  Flag next input method", "磁盘:%s　Flag 切换输入法", "Disque:%s  Flag saisie suivante"),
+                 text_encoding_name(text_buffer_encoding(buffer)));
+        frame_title = title; frame_status = status; frame_footer = footer; frame_encoding = encoding;
+    }
     frame_composition = composing ? ui->composition : NULL;
     nio_vram_draw();
     frame_composition = NULL;
+    frame_title = NULL;
 }
 
 char *ui_prompt(const char *title, const char *label, const char *initial) {
@@ -285,277 +329,48 @@ char *ui_prompt(const char *title, const char *label, const char *initial) {
     return value;
 }
 
-static void draw_save_confirmation(unsigned selected) {
-    static const char *options[] = {"1  Save", "2  Discard changes", "3  Cancel"};
-    unsigned index;
-    nio_vram_fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, NIO_COLOR_WHITE);
-    draw_text(2, 4, "nEdit-Legacy", NIO_COLOR_WHITE, NIO_COLOR_BLACK);
-    draw_text(2, 18, "Save changes?", NIO_COLOR_WHITE, NIO_COLOR_LIGHTRED);
-    draw_text(2, 31, "This file has unsaved modifications.",
-              NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-    nio_vram_fill(0, 44, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-    for (index = 0; index < sizeof(options) / sizeof(options[0]); ++index) {
-        int y = 72 + (int)index * 39;
-        int background = index == selected ? NIO_COLOR_BLUE : NIO_COLOR_WHITE;
-        int foreground = index == selected ? NIO_COLOR_WHITE : NIO_COLOR_BLACK;
-        nio_vram_fill(20, (unsigned)(y - 8), 280, 28, (unsigned)background);
-        draw_text(30, y, options[index], background, foreground);
-    }
-    nio_vram_fill(0, 211, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-    draw_text(2, 220, "Up/Down choose Enter select Esc cancel",
-              NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-    nio_vram_draw();
-}
-
-static int wait_save_key(void) {
-    for (;;) {
-        if (isKeyPressed(KEY_NSPIRE_UP)) return -1;
-        if (isKeyPressed(KEY_NSPIRE_DOWN)) return -2;
-        if (isKeyPressed(KEY_NSPIRE_RET) || isKeyPressed(KEY_NSPIRE_ENTER) ||
-            isKeyPressed(KEY_NSPIRE_CLICK)) return 100;
-        if (isKeyPressed(KEY_NSPIRE_ESC)) return 3;
-        if (isKeyPressed(KEY_NSPIRE_1)) return 1;
-        if (isKeyPressed(KEY_NSPIRE_2)) return 2;
-        if (isKeyPressed(KEY_NSPIRE_3)) return 3;
-        msleep(10);
-    }
-}
-
 int ui_confirm_save(Ui *ui) {
-    unsigned selected = 0;
+    UiCanvas canvas;
+    int choice;
+    const char *options[] = {L("1  Save", "1  保存", "1  Enregistrer"), L("2  Discard changes", "2  放弃更改", "2  Abandonner les modifications"), L("3  Cancel", "3  取消", "3  Annuler")};
     if (!ui || !ui->initialized) return 3;
-    for (;;) {
-        int action;
-        draw_save_confirmation(selected);
-        action = wait_save_key();
-        wait_no_key_pressed();
-        if (action == -1) selected = selected > 0 ? selected - 1 : 2;
-        else if (action == -2) selected = selected < 2 ? selected + 1 : 0;
-        else return action == 100 ? (int)selected + 1 : action;
-    }
-}
-
-
-static int wait_browser_key(void) {
-    for (;;) {
-        if (isKeyPressed(KEY_NSPIRE_UP)) return 1;
-        if (isKeyPressed(KEY_NSPIRE_DOWN)) return 2;
-        if (isKeyPressed(KEY_NSPIRE_RET) || isKeyPressed(KEY_NSPIRE_ENTER) ||
-            isKeyPressed(KEY_NSPIRE_CLICK)) return 3;
-        if (isKeyPressed(KEY_NSPIRE_ESC)) return 4;
-        msleep(10);
-    }
-}
-
-static char *browse_for_file(Ui *ui, const char *initial) {
-    BrowserItem *items;
-    char directory[NEDIT_PATH_MAX];
-    char parent_selection[BROWSER_NAME_MAX] = "";
-    const char *documents = get_documents_dir();
-    size_t count = 0, selected = 0, top = 0;
-    char *result = NULL;
-    if (!ui || !ui->initialized ||
-        !browser_initial_directory(directory, sizeof(directory), initial, documents)) return NULL;
-    items = (BrowserItem *)malloc(BROWSER_MAX_ITEMS * sizeof(*items));
-    if (!items) {
-        ui_message("Open failed", "Not enough memory for browser");
-        return NULL;
-    }
-    for (;;) {
-        char text[160];
-        size_t row;
-        int key;
-        if (!browser_load_directory(directory, items, &count, sizeof(directory))) {
-            ui_message("Open failed", "Cannot read this directory");
-            break;
-        }
-        if (parent_selection[0]) {
-            selected = browser_find_item(items, count, parent_selection);
-            parent_selection[0] = '\0';
-        }
-        if (selected >= count) selected = count ? count - 1 : 0;
-        if (top > selected) top = selected;
-        if (selected >= top + BROWSER_VISIBLE_ROWS) top = selected - BROWSER_VISIBLE_ROWS + 1;
-        nio_vram_fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, NIO_COLOR_WHITE);
-        snprintf(text, sizeof(text), "Open: %.44s", base_name(directory));
-        draw_text(2, 2, text, NIO_COLOR_WHITE, NIO_COLOR_BLACK);
-        snprintf(text, sizeof(text), "%.52s", directory);
-        draw_text(2, 13, text, NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-        nio_vram_fill(0, 23, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-        for (row = 0; row < BROWSER_VISIBLE_ROWS && top + row < count; ++row) {
-            size_t index = top + row;
-            int y = 27 + (int)row * 9;
-            int bg = index == selected ? NIO_COLOR_BLUE : NIO_COLOR_WHITE;
-            int fg = index == selected ? NIO_COLOR_WHITE : NIO_COLOR_BLACK;
-            snprintf(text, sizeof(text), "    %.47s", items[index].name);
-            draw_text(2, y, text, bg, fg);
-            if (items[index].is_directory) {
-                for (int r = 0; r < UI_FOLDER_HEIGHT; ++r)
-                    for (int c = 0; c < UI_FOLDER_WIDTH; ++c)
-                        if (ui_folder_bitmap[r] & (1u << (UI_FOLDER_WIDTH - 1 - c)))
-                            nio_vram_fill(8 + c, y + r, 1, 1, fg);
-            }
-        }
-        if (!count) draw_text(2, 31, "(empty directory)", NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-        nio_vram_fill(0, 211, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-        draw_text(2, 220, "Enter open/enter dir Esc up/back", NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-        nio_vram_draw();
-        key = wait_browser_key();
-        wait_no_key_pressed();
-        if (key == 1 && count) selected = selected ? selected - 1 : count - 1;
-        else if (key == 2 && count) selected = selected + 1 < count ? selected + 1 : 0;
-        else if (key == 3 && count) {
-            char full[NEDIT_PATH_MAX];
-            if (!browser_join_path(full, sizeof(full), directory, items[selected].name))
-                ui_message("Open failed", "Selected path is too long");
-            else if (items[selected].is_directory) {
-                strcpy(directory, full); selected = top = 0;
-            } else {
-                size_t length = strlen(full);
-                result = (char *)malloc(length + 1);
-                if (result) memcpy(result, full, length + 1);
-                break;
-            }
-        } else if (key == 4) {
-            if (!strcmp(directory, documents)) break;
-            snprintf(parent_selection, sizeof(parent_selection), "%s", base_name(directory));
-            browser_parent_directory(directory, documents); selected = top = 0;
-        }
-    }
-    free(items);
-    return result;
-}
-
-static int wait_information_key(void) {
-    for (;;) {
-        if (isKeyPressed(KEY_NSPIRE_LEFT)) return -1;
-        if (isKeyPressed(KEY_NSPIRE_RIGHT) || isKeyPressed(KEY_NSPIRE_TAB)) return 1;
-        if (isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_MENU) ||
-            isKeyPressed(KEY_NSPIRE_RET) || isKeyPressed(KEY_NSPIRE_ENTER) ||
-            isKeyPressed(KEY_NSPIRE_CLICK)) return 0;
-        msleep(10);
-    }
-}
-
-static void draw_information_page(bool about) {
-    static const char *help[] = {
-        "Arrows        Move cursor", "Shift+Up/Dn   Page up/down",
-        "Ctrl+Left/Rt  Row start/end", "Ctrl+Up/Down  Document start/end",
-        "Ctrl+Shift    Caps Lock", "Ctrl x5       Sticky Keys",
-        "Enter / Tab   New line / 4 spaces",
-        "Del/Ctrl+Del  Backspace/Delete next",
-        "Catalog/Trig/Var  Symbols", "Pi / Shift+Pi    pi / Pi",
-        "x^2 / Shift+x^2  squared / root",
-        "Shift+0..9    ) ! @ # $ % ^ & * (",
-        "Ctrl+N / O    Create file / Open",
-        "Flag          Next input method",
-        "Ctrl+S        Save, return home",
-        "Ctrl+Shift+S  Save As, return home",
-        "Ctrl+R        Reload", "Ctrl+G        Go To Line",
-        "Menu          Actions / encodings",
-        "Esc           Home; Esc at home exits"
-    };
-    static const char *about_lines[] = {
-        "nEdit-Legacy", "Native plain-text editor", "", "TI-Nspire CX / CX II",
-        "Built for Ndless", "Version " NKITS_VERSION, NKITS_STAGE,
-        "Commit " NKITS_COMMIT, "", "Copyright (c) 2026 Ziyang-Bai.",
-        "GNU GPL v3 licensed.", "No warranty; see LICENSE."
-    };
-    const char *const *lines = about ? about_lines : help;
-    size_t count = about ? sizeof(about_lines) / sizeof(about_lines[0]) : sizeof(help) / sizeof(help[0]);
-    size_t index;
-    nio_vram_fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, NIO_COLOR_WHITE);
-    draw_text(2, 3, about ? "About nEdit-Legacy" : "nEdit-Legacy Help", NIO_COLOR_WHITE, NIO_COLOR_BLACK);
-    draw_text(284, 3, about ? "2/2" : "1/2", NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-    nio_vram_fill(0, 17, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-    for (index = 0; index < count; ++index) {
-        draw_text(6, 24 + (int)index * 9, lines[index], NIO_COLOR_WHITE, NIO_COLOR_BLACK);
-    }
-    nio_vram_fill(0, 211, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-    draw_text(2, 220, "Left/Right switch Enter/Esc back", NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-    nio_vram_draw();
-}
-
-static void show_information(Ui *ui, bool about) {
-    if (!ui || !ui->initialized) return;
-    wait_no_key_pressed();
-    for (;;) {
-        int direction;
-        draw_information_page(about);
-        direction = wait_information_key();
-        wait_no_key_pressed();
-        if (!direction) return;
-        about = !about;
-    }
-}
-
-static void draw_open_menu(unsigned selected, bool home) {
-    static const char *options[] = {
-        "1  Browse files", "2  Enter path", "3  Create file",
-        "4  Help", "5  About nEdit-Legacy", "6  Settings", "7  File associations", "8  Cancel"
-    };
-    unsigned index;
-    nio_vram_fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, NIO_COLOR_WHITE);
-    draw_text(2, 4, "nEdit-Legacy - Open", NIO_COLOR_WHITE, NIO_COLOR_BLACK);
-    draw_text(2, 17, "Choose an action", NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-    nio_vram_fill(0, 30, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-    for (index = 0; index < sizeof(options) / sizeof(options[0]); ++index) {
-        int y = 43 + (int)index * 21;
-        int bg = index == selected ? NIO_COLOR_BLUE : NIO_COLOR_WHITE;
-        int fg = index == selected ? NIO_COLOR_WHITE : NIO_COLOR_BLACK;
-        nio_vram_fill(20, (unsigned)(y - 6), 280, 20, (unsigned)bg);
-        draw_text(30, y, home && index == 7 ? "8  Exit nEdit-Legacy" : options[index], bg, fg);
-    }
-    nio_vram_fill(0, 211, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-    draw_text(2, 220, home ? "Up/Down choose Enter select Esc exit" :
-              "Up/Down choose Enter select Esc cancel", NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-    nio_vram_draw();
-}
-
-static int wait_open_key(void) {
-    for (;;) {
-        if (isKeyPressed(KEY_NSPIRE_UP)) return -1;
-        if (isKeyPressed(KEY_NSPIRE_DOWN)) return -2;
-        if (isKeyPressed(KEY_NSPIRE_RET) || isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_CLICK)) return 100;
-        if (isKeyPressed(KEY_NSPIRE_ESC)) return 0;
-        if (isKeyPressed(KEY_NSPIRE_1)) return 1;
-        if (isKeyPressed(KEY_NSPIRE_2)) return 2;
-        if (isKeyPressed(KEY_NSPIRE_3)) return 3;
-        if (isKeyPressed(KEY_NSPIRE_4)) return 4;
-        if (isKeyPressed(KEY_NSPIRE_5)) return 5;
-        if (isKeyPressed(KEY_NSPIRE_6)) return 6;
-        if (isKeyPressed(KEY_NSPIRE_7)) return 7;
-        if (isKeyPressed(KEY_NSPIRE_8)) return 8;
-        msleep(10);
-    }
+    ui_canvas_close(&composition_canvas);
+    if (!ui_canvas_open(&canvas)) return 3;
+    choice = ui_menu(&canvas, L("Save changes?", "保存更改？", "Enregistrer les modifications ?"), options, 3, 0);
+    ui_canvas_close(&canvas);
+    return choice < 0 ? 3 : choice + 1;
 }
 
 char *ui_choose_file(Ui *ui, const char *initial_path, bool *create, bool home) {
+    const char *items[] = {
+        L("Browse files", "浏览文件", "Parcourir les fichiers"), L("Enter path", "输入路径", "Saisir un chemin"), L("Create file", "新建文件", "Créer un fichier"), L("Help", "帮助", "Aide"), L("About nEdit-Legacy", "关于 nEdit-Legacy", "À propos de nEdit-Legacy"),
+        L("Settings", "设置", "Réglages"), L("File associations", "文件关联", "Associations de fichiers"),
+        home ? L("Exit nEdit-Legacy", "退出 nEdit-Legacy", "Quitter nEdit-Legacy") : L("Cancel", "取消", "Annuler")
+    };
+    UiCanvas canvas;
     unsigned selected = 0;
     if (create) *create = false;
     if (!ui || !ui->initialized) return NULL;
     ui_canvas_close(&composition_canvas);
     for (;;) {
-        char *path;
+        char *path = NULL;
         int action;
-        draw_open_menu(selected, home);
-        action = wait_open_key();
-        wait_no_key_pressed();
-        if (action == -1) { selected = selected ? selected - 1 : 7; continue; }
-        if (action == -2) { selected = selected < 7 ? selected + 1 : 0; continue; }
-        if (action == 100) action = (int)selected + 1;
-        if (action > 0) selected = (unsigned)action - 1;
+        if (!ui_canvas_open(&canvas)) return NULL;
+        action = ui_menu(&canvas, home ? UI_PROGRAM : L("nEdit-Legacy - Open", "nEdit-Legacy - 打开", "nEdit-Legacy - Ouvrir"), items, sizeof(items) / sizeof(items[0]), selected);
+        if (action == 0) path = browser_choose_file(&canvas, initial_path, NEDIT_PATH_MAX);
+        ui_canvas_close(&canvas);
+        if (action < 0) return NULL;
+        selected = (unsigned)action++;
         if (action == 1) {
-            path = browse_for_file(ui, initial_path);
             if (path) return path;
         } else if (action == 2) {
-            path = ui_prompt("nEdit-Legacy - Open", "File path",
+            path = ui_prompt(L("nEdit-Legacy - Open", "nEdit-Legacy - 打开", "nEdit-Legacy - Ouvrir"), L("File path", "文件路径", "Chemin du fichier"),
                              initial_path && initial_path[0] ? initial_path : get_documents_dir());
             if (path) return path;
         } else if (action == 3) {
             char suggested[NEDIT_PATH_MAX];
             snprintf(suggested, sizeof(suggested), "%s/new.txt", get_documents_dir());
-            path = ui_prompt("nEdit-Legacy - New File", "New file path", suggested);
+            path = ui_prompt(L("nEdit-Legacy - New File", "nEdit-Legacy - 新建文件", "nEdit-Legacy - Nouveau fichier"), L("New file path", "新文件路径", "Chemin du nouveau fichier"), suggested);
             if (path) {
                 if (create) *create = true;
                 return path;
@@ -570,69 +385,45 @@ char *ui_choose_file(Ui *ui, const char *initial_path, bool *create, bool home) 
 
 InputAction ui_show_menu(Ui *ui) {
     static const struct {
-        const char *label;
+        const char *label, *chinese, *french;
         InputAction action;
     } items[] = {
-        {"Insert symbol             Catalog", INPUT_SYMBOLS},
-        {"Save and return home      Ctrl+S", INPUT_SAVE},
-        {"Save As and return home", INPUT_SAVE_AS},
-        {"Open file                 Ctrl+O", INPUT_OPEN},
-        {"Create file               Ctrl+N", INPUT_NEW},
-        {"Reload                    Ctrl+R", INPUT_RELOAD},
-        {"Go To Line                Ctrl+G", INPUT_GOTO},
-        {"Delete next character     Ctrl+Del", INPUT_DELETE},
-        {"Document start            Ctrl+Up", INPUT_DOCUMENT_HOME},
-        {"Document end              Ctrl+Down", INPUT_DOCUMENT_END},
-        {"Settings", INPUT_SETTINGS},
-        {"Reopen encoding", INPUT_REOPEN_ENCODING},
-        {"Save encoding", INPUT_SAVE_ENCODING},
-        {"Help", INPUT_NONE},
-        {"About", INPUT_NONE},
-        {"Return home               Esc", INPUT_EXIT}
+        {"Insert symbol             Catalog", "插入符号　Catalog", "Insérer un symbole        Catalog", INPUT_SYMBOLS},
+        {"Save and return home      Ctrl+S", "保存并返回主页　Ctrl+S", "Enregistrer et accueil    Ctrl+S", INPUT_SAVE},
+        {"Save As and return home", "另存为并返回主页", "Enregistrer sous et accueil", INPUT_SAVE_AS},
+        {"Open file                 Ctrl+O", "打开文件　Ctrl+O", "Ouvrir un fichier         Ctrl+O", INPUT_OPEN},
+        {"Create file               Ctrl+N", "新建文件　Ctrl+N", "Créer un fichier          Ctrl+N", INPUT_NEW},
+        {"Reload                    Ctrl+R", "重新载入　Ctrl+R", "Recharger                 Ctrl+R", INPUT_RELOAD},
+        {"Go To Line                Ctrl+G", "跳转到行　Ctrl+G", "Aller à la ligne          Ctrl+G", INPUT_GOTO},
+        {"Delete next character     Ctrl+Del", "删除后一个字　Ctrl+Del", "Effacer le caractère suivant", INPUT_DELETE},
+        {"Document start            Ctrl+Up", "文首　Ctrl+上", "Début du document         Ctrl+Haut", INPUT_DOCUMENT_HOME},
+        {"Document end              Ctrl+Down", "文尾　Ctrl+下", "Fin du document           Ctrl+Bas", INPUT_DOCUMENT_END},
+        {"Settings", "设置", "Réglages", INPUT_SETTINGS},
+        {"Reopen with encoding", "按编码重新打开", "Rouvrir avec un encodage", INPUT_REOPEN_ENCODING},
+        {"Convert and save encoding", "转换编码并保存", "Convertir et enregistrer", INPUT_SAVE_ENCODING},
+        {"Help", "帮助", "Aide", INPUT_NONE},
+        {"About", "关于", "À propos", INPUT_NONE},
+        {"File associations", "文件关联", "Associations de fichiers", INPUT_NONE},
+        {"Return home               Esc", "返回主页　Esc", "Retour à l’accueil        Esc", INPUT_EXIT},
     };
-    unsigned selected = 0;
+    const char *labels[sizeof(items) / sizeof(items[0])];
+    UiCanvas canvas;
+    unsigned selected = 0, index;
     unsigned count = sizeof(items) / sizeof(items[0]);
-    unsigned top = 0;
     if (!ui || !ui->initialized) return INPUT_NONE;
+    for (index = 0; index < count; ++index)
+        labels[index] = L(items[index].label, items[index].chinese, items[index].french);
+    ui_canvas_close(&composition_canvas);
     for (;;) {
-        unsigned index;
-        int key;
-        nio_vram_fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, NIO_COLOR_WHITE);
-        draw_text(2, 4, "nEdit-Legacy - Edit menu", NIO_COLOR_WHITE, NIO_COLOR_BLACK);
-        if (selected < top) top = selected;
-        if (selected >= top + 13) top = selected - 12;
-        for (index = top; index < count && index < top + 13; ++index) {
-            int bg = index == selected ? NIO_COLOR_BLUE : NIO_COLOR_WHITE;
-            int fg = index == selected ? NIO_COLOR_WHITE : NIO_COLOR_BLACK;
-            nio_vram_fill(4, 26 + (index - top) * 14, 312, 13, bg);
-            draw_text(8, 28 + (index - top) * 14, items[index].label, bg, fg);
-        }
-        draw_text(2, 220, "Up/Down choose Enter select Esc back",
-                  NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-        nio_vram_draw();
-        key = wait_browser_key();
-        wait_no_key_pressed();
-        if (key == 1) selected = selected ? selected - 1 : count - 1;
-        else if (key == 2) selected = (selected + 1) % count;
-        else if (key == 4) return INPUT_NONE;
-        else if (key == 3) {
-            if (items[selected].action != INPUT_NONE) return items[selected].action;
-            show_information(ui, selected == 14);
-        }
-    }
-}
-
-static InputAction wait_symbol_key(void) {
-    for (;;) {
-        if (isKeyPressed(KEY_NSPIRE_LEFT)) return INPUT_LEFT;
-        if (isKeyPressed(KEY_NSPIRE_RIGHT)) return INPUT_RIGHT;
-        if (isKeyPressed(KEY_NSPIRE_UP)) return INPUT_UP;
-        if (isKeyPressed(KEY_NSPIRE_DOWN)) return INPUT_DOWN;
-        if (isKeyPressed(KEY_NSPIRE_TAB)) return INPUT_TAB;
-        if (isKeyPressed(KEY_NSPIRE_RET) || isKeyPressed(KEY_NSPIRE_ENTER) ||
-            isKeyPressed(KEY_NSPIRE_CLICK)) return INPUT_NEWLINE;
-        if (isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_MENU)) return INPUT_EXIT;
-        msleep(10);
+        int choice;
+        if (!ui_canvas_open(&canvas)) return INPUT_NONE;
+        choice = ui_menu(&canvas, L("nEdit-Legacy - Edit menu", "nEdit-Legacy - 编辑菜单", "nEdit-Legacy - Édition"), labels, count, selected);
+        ui_canvas_close(&canvas);
+        if (choice < 0) return INPUT_NONE;
+        selected = (unsigned)choice;
+        if (items[selected].action != INPUT_NONE) return items[selected].action;
+        if (!strcmp(items[selected].label, "File associations")) association_show("txt");
+        else show_information(ui, !strcmp(items[selected].label, "About"));
     }
 }
 
@@ -640,45 +431,43 @@ uint32_t ui_choose_symbol(Ui *ui) {
     static const char punctuation[] = "!\"#$%&'()*+,-./:;<=>?@[\\]^_`{|}~";
     const unsigned punctuation_count = sizeof(punctuation) - 1;
     const unsigned count = punctuation_count + sizeof(symbols) / sizeof(symbols[0]);
+    KeyRepeat repeat = {0};
+    UiCanvas canvas;
+    const UiTheme *theme = &ui_themes[0];
     unsigned selected = 0;
     if (!ui || !ui->initialized) return 0;
+    if (!ui_canvas_open(&canvas)) return 0;
     for (;;) {
         unsigned index, start = selected / 24 * 24;
-        InputAction key;
+        SymbolStep step;
         char label[80];
         uint32_t value = selected < punctuation_count ? (uint8_t)punctuation[selected] :
                          symbols[selected - punctuation_count].value;
-        nio_vram_fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, NIO_COLOR_WHITE);
-        snprintf(label, sizeof(label), "Symbols  %u/%u", selected / 24 + 1, (count + 23) / 24);
-        draw_text(2, 4, label, NIO_COLOR_WHITE, NIO_COLOR_BLACK);
+        ui_canvas_begin(&canvas);
+        snprintf(label, sizeof(label), L("Symbols  %u/%u", "符号　%u/%u", "Symboles  %u/%u"), selected / 24 + 1, (count + 23) / 24);
+        ui_draw_header(canvas.gc, theme, label);
         for (index = start; index < start + 24 && index < count; ++index) {
             int x = 10 + (index - start) % 6 * 51;
             int y = 34 + (index - start) / 6 * 36;
-            int bg = index == selected ? NIO_COLOR_BLUE : NIO_COLOR_WHITE;
-            int fg = index == selected ? NIO_COLOR_WHITE : NIO_COLOR_BLACK;
+            int bg = index == selected ? theme->highlight_bg : theme->bg;
+            int fg = index == selected ? theme->highlight_fg : theme->fg;
             uint32_t code = index < punctuation_count ? (uint8_t)punctuation[index] :
                             symbols[index - punctuation_count].value;
-            nio_vram_fill(x, y, 44, 28, bg);
-            draw_character(x + 19, y + 10, code, bg, fg);
+            uint16_t text[2] = {code, 0};
+            ui_fill(canvas.gc, x, y, 44, 28, bg);
+            ui_draw_u16(canvas.gc, text, x + 16, y + 5, Regular11, fg);
         }
         snprintf(label, sizeof(label), "U+%04lX  %s", (unsigned long)value,
-                 selected < punctuation_count ? "Punctuation" : symbols[selected - punctuation_count].name);
-        draw_text(8, 188, label, NIO_COLOR_WHITE, NIO_COLOR_BLACK);
-        draw_text(2, 212, "Arrows choose Tab page Enter insert", NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-        draw_text(2, 225, "Esc cancel", NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-        nio_vram_draw();
-        key = wait_symbol_key();
-        wait_no_key_pressed();
-        switch (key) {
-            case INPUT_LEFT: selected = selected ? selected - 1 : count - 1; break;
-            case INPUT_RIGHT: selected = (selected + 1) % count; break;
-            case INPUT_UP: selected = selected >= 6 ? selected - 6 : selected; break;
-            case INPUT_DOWN: if (selected + 6 < count) selected += 6; break;
-            case INPUT_TAB: selected = start + 24 < count ? start + 24 : 0; break;
-            case INPUT_NEWLINE: return value;
-            case INPUT_EXIT:
-            case INPUT_MENU: return 0;
-            default: break;
+                 selected < punctuation_count ? L("Punctuation", "标点", "Ponctuation") :
+                 L(symbols[selected - punctuation_count].name, symbols[selected - punctuation_count].chinese, symbols[selected - punctuation_count].french));
+        ui_draw_row_text(canvas.gc, label, 8, 188, 304, Regular9, theme->fg);
+        ui_draw_footer(canvas.gc, theme, L("Arrows choose  Tab page  Enter insert  Esc cancel", "方向键 选择　Tab 翻页　Enter 插入　Esc 取消", "Flèches choisir  Tab page  Entrée insérer  Esc retour"));
+        ui_canvas_end(&canvas);
+        lcd_blit(ui_canvas_pixels(&canvas), SCR_320x240_565);
+        step = editor_symbol_step(&repeat, &selected, count, 6, start + 24);
+        if (step != SYMBOL_MOVE) {
+            ui_canvas_close(&canvas);
+            return step == SYMBOL_ACCEPT ? value : 0;
         }
     }
 }

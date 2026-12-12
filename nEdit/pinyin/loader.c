@@ -1,5 +1,6 @@
 #include "loader.h"
 #include "common/browser.h"
+#include "common/config_path.h"
 
 #include <libndls.h>
 #include <stdio.h>
@@ -15,6 +16,6 @@ static bool find(char *path, size_t capacity, const char *directory) {
 
 bool pinyin_module_path(char *path, size_t capacity, const char *directory) {
     if (find(path, capacity, directory)) return true;
-    const char *root = get_documents_dir();
+    const char *root = config_documents(get_documents_dir());
     return strcmp(directory, root) && find(path, capacity, root);
 }

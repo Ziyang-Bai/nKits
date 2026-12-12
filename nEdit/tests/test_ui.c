@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "common/editor_keys.h"
 #include "common/ui.h"
 
 #include <stdio.h>
@@ -15,6 +16,8 @@ typedef struct { uint16_t value; int x, y, width, height, baseline; } Glyph;
 static Glyph glyphs[512];
 static unsigned glyph_count;
 static int clip_x, clip_y, clip_width = UI_WIDTH, rgb, caret_x;
+static int background[UI_WIDTH], caret_color;
+static char status[64];
 static gui_gc_Font current_font;
 
 static int advance(gui_gc_Font font, uint16_t value) {
@@ -38,6 +41,14 @@ void gui_gc_setColorRGB(Gc gc, int r, int g, int b) {
 void gui_gc_drawString(Gc gc, char *text, int x, int y, gui_gc_StringMode mode) {
     const uint16_t *p = (const uint16_t *)text;
     (void)gc;
+    if (y >= UI_EDITOR_STATUS_Y && y < UI_FOOTER_Y && x < UI_WIDTH / 2) {
+        size_t i = 0;
+        while (p[i] && i + 1 < sizeof(status)) {
+            status[i] = (char)p[i];
+            ++i;
+        }
+        status[i] = 0;
+    }
     if (y < UI_EDITOR_Y || y >= UI_EDITOR_STATUS_Y || clip_x == 0) return;
     while (*p && glyph_count < sizeof(glyphs) / sizeof(glyphs[0])) {
         int width = advance(current_font, *p), height = glyph_height(current_font, *p);
@@ -49,8 +60,13 @@ void gui_gc_drawString(Gc gc, char *text, int x, int y, gui_gc_StringMode mode) 
 }
 void gui_gc_fillRect(Gc gc, int x, int y, int width, int height) {
     (void)gc; (void)height;
-    if (y >= UI_EDITOR_Y && y < UI_EDITOR_STATUS_Y && width == 1 && rgb == ui_themes[0].accent)
+    if (y == UI_EDITOR_Y)
+        for (int i = x; i < x + width && i < clip_x + clip_width; ++i)
+            if (i >= clip_x) background[i] = rgb;
+    if (y >= UI_EDITOR_Y && y < UI_EDITOR_STATUS_Y && width == 1 && clip_x) {
         caret_x = x;
+        caret_color = rgb;
+    }
 }
 void gui_gc_clipRect(Gc gc, int x, int y, int width, int height, gui_gc_ClipRectOp op) {
     (void)gc; (void)height; (void)op;
@@ -88,7 +104,8 @@ const char *ui_text(const char *english, const char *chinese, const char *french
 static void draw(Ui *ui, Editor *editor) {
     glyph_count = 0;
     caret_x = -1;
-    ui_draw(ui, editor, NULL, false, false);
+    status[0] = 0;
+    ui_draw(ui, editor, NULL, false, ui->modifiers);
 }
 
 static bool test_layout(const char *path) {
@@ -123,6 +140,29 @@ static bool test_layout(const char *path) {
     CHECK(editor_move(&editor, EDIT_MOVE_END));
     draw(&ui, &editor);
     CHECK(caret_x == start);
+    CHECK(editor_select(&editor, EDIT_MOVE_RIGHT));
+    draw(&ui, &editor);
+    CHECK(caret_x == glyphs[0].x);
+    CHECK(background[start] != background[start - 1]);
+    CHECK(background[start + advance(Regular11, ' ')] == background[start - 1]);
+
+    editor_init(&editor, &buffer);
+    for (unsigned i = 0; i < 6; ++i) CHECK(editor_move(&editor, EDIT_MOVE_RIGHT));
+    CHECK(editor_select(&editor, EDIT_MOVE_LEFT));
+    ui.modifiers = EDITOR_SHIFT;
+    draw(&ui, &editor);
+    CHECK(strstr(status, "Shift") && !strstr(status, "Ctrl"));
+    CHECK(glyph_count == sizeof(mixed) / sizeof(mixed[0]));
+    CHECK(glyphs[5].value == 0x4e2d && caret_x == glyphs[5].x);
+    CHECK(background[caret_x] != background[caret_x - 1]);
+    CHECK(background[caret_x] == background[glyphs[6].x - 1]);
+    CHECK(background[glyphs[6].x] == background[caret_x - 1]);
+    CHECK(caret_color != background[caret_x]);
+    ui_draw(&ui, &editor, NULL, true, EDITOR_CTRL | EDITOR_SHIFT);
+    CHECK(strstr(status, "Ctrl") && strstr(status, "Shift") && strstr(status, "CAPS"));
+    ui.modifiers = 0;
+    draw(&ui, &editor);
+    CHECK(!strstr(status, "Ctrl") && !strstr(status, "Shift") && !strstr(status, "CAPS"));
     ui_destroy(&ui);
     text_buffer_close(&buffer);
 
@@ -172,6 +212,6 @@ int main(void) {
     bool ok = test_layout(path);
     remove(path);
     if (!ok) return 1;
-    puts("PASS nEdit UI: native glyph advances, Unicode caret, pixel scrolling");
+    puts("PASS nEdit UI: native glyph advances, Unicode selection, modifiers, pixel scrolling");
     return 0;
 }

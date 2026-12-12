@@ -13,12 +13,13 @@ typedef struct {
     bool initialized;
     size_t left_x;
     const ImeView *composition;
+    unsigned modifiers;
 } Ui;
 
 bool ui_init(Ui *ui);
 void ui_destroy(Ui *ui);
 void ui_draw(Ui *ui, Editor *editor, const char *message,
-             bool caps_lock, bool sticky_keys);
+             bool caps_lock, unsigned modifiers);
 void ui_message(const char *title, const char *message);
 int ui_confirm_save(Ui *ui);
 char *ui_prompt(const char *title, const char *label, const char *initial);

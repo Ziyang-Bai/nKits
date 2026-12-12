@@ -1,5 +1,6 @@
 #include "ui.h"
 #include "common/ui.h"
+#include "common/editor_symbols.h"
 #include <libndls.h>
 #ifdef TEST_LEGACY
 #include <nspireio/nspireio.h>
@@ -13,30 +14,51 @@
 #define CHECK(value) do { if (!(value)) { fprintf(stderr, "FAIL %s:%d: %s\n", __FILE__, __LINE__, #value); exit(1); } } while (0)
 
 static char documents[] = "/tmp/nkits-browser-XXXXXX";
-static const t_key *keys[32];
+typedef struct { const t_key *key; unsigned ms; } KeyStep;
+static KeyStep keys[32];
 static size_t key_count, key_index;
-static bool key_used;
 static unsigned menu_calls;
 static unsigned input_calls;
-static bool cancel_path;
+static bool cancel_path, home_menu;
+static UiLanguage language;
 
 const UiTheme ui_themes[3] = {{0}};
 const uint16_t ui_folder_bitmap[UI_FOLDER_HEIGHT] = {0};
 const char *get_documents_dir(void) { return documents; }
 
+static void press(const t_key *key, unsigned ms) {
+    CHECK(key_count + 2 <= sizeof(keys) / sizeof(keys[0]));
+    keys[key_count++] = (KeyStep){NULL, 20};
+    keys[key_count++] = (KeyStep){key, ms};
+}
+
 #undef isKeyPressed
 bool isKeyPressed(const t_key *key) {
     CHECK(key_index < key_count);
-    if (key->id != keys[key_index]->id) return false;
-    key_used = true;
-    return true;
+    return keys[key_index].key && key->id == keys[key_index].key->id;
 }
-void wait_no_key_pressed(void) { if (key_used) { ++key_index; key_used = false; } }
-void msleep(unsigned milliseconds) { (void)milliseconds; CHECK(false); }
+void wait_no_key_pressed(void) {
+    if (key_index < key_count && keys[key_index].key) ++key_index;
+}
+void msleep(unsigned milliseconds) {
+    CHECK(milliseconds);
+    while (milliseconds) {
+        CHECK(key_index < key_count);
+        KeyStep *step = &keys[key_index];
+        unsigned elapsed = milliseconds < step->ms ? milliseconds : step->ms;
+        milliseconds -= elapsed;
+        step->ms -= elapsed;
+        if (!step->ms) ++key_index;
+    }
+}
 const char *ui_text(const char *english, const char *chinese, const char *french) {
-    (void)chinese; (void)french; return english;
+    return language == UI_CHINESE ? chinese : language == UI_FRENCH ? french : english;
 }
 void ui_message(const char *title, const char *body) { fprintf(stderr, "%s: %s\n", title, body); CHECK(false); }
+UiLanguage ui_language_init(void) { return language; }
+void ui_information(const char *program, const char *description, const char *const help[][3], unsigned count, const char *license, bool about) {
+    (void)program; (void)description; (void)help; (void)count; (void)license; (void)about;
+}
 void association_show(const char *extension) { (void)extension; }
 void settings_show(void) {}
 bool ui_input_text(const char *title, const char *label, const char *initial, char *output, size_t capacity) {
@@ -45,7 +67,24 @@ bool ui_input_text(const char *title, const char *label, const char *initial, ch
     return false;
 }
 int ui_menu(UiCanvas *canvas, const char *heading, const char *const *items, unsigned count, unsigned selected) {
-    (void)canvas; (void)heading; (void)items; (void)count;
+    (void)canvas; (void)heading;
+    if (home_menu) {
+#ifdef TEST_NHEX
+#ifdef TEST_LEGACY
+        CHECK(!strcmp(items[count - 1], ui_text("Exit nHex-Legacy", "退出 nHex-Legacy", "Quitter nHex-Legacy")));
+#else
+        CHECK(!strcmp(items[count - 1], ui_text("Exit nHex", "退出 nHex", "Quitter nHex")));
+#endif
+#else
+#ifdef TEST_LEGACY
+        CHECK(!strcmp(items[count - 1], ui_text("Exit nEdit-Legacy", "退出 nEdit-Legacy", "Quitter nEdit-Legacy")));
+#else
+        CHECK(!strcmp(items[count - 1], ui_text("Exit nEdit", "退出 nEdit", "Quitter nEdit")));
+#endif
+#endif
+        return (int)count - 1;
+    }
+    CHECK(!strcmp(items[count - 1], ui_text("Cancel", "取消", "Annuler")));
     if (cancel_path) {
         CHECK(selected == (menu_calls ? 1u : 0u));
         return menu_calls++ < 2 ? 1 : -1;
@@ -53,6 +92,7 @@ int ui_menu(UiCanvas *canvas, const char *heading, const char *const *items, uns
     CHECK(selected == 0);
     return menu_calls++ ? -1 : 0;
 }
+bool ui_canvas_open(UiCanvas *canvas) { canvas->gc = (Gc)1; return true; }
 void ui_canvas_close(UiCanvas *canvas) { (void)canvas; }
 void ui_canvas_begin(UiCanvas *canvas) { (void)canvas; }
 void ui_canvas_end(UiCanvas *canvas) { (void)canvas; }
@@ -79,6 +119,55 @@ void nio_vram_pixel_puts(int x, int y, const char *text, int background, int for
 }
 #endif
 
+#ifndef TEST_NHEX
+void ui_fill(Gc gc, int x, int y, int width, int height, int color) {
+    (void)gc; (void)x; (void)y; (void)width; (void)height; (void)color;
+}
+void ui_draw_u16(Gc gc, const uint16_t *text, int x, int y, gui_gc_Font font, int color) {
+    (void)gc; (void)text; (void)x; (void)y; (void)font; (void)color;
+}
+#ifndef TEST_LEGACY
+void gui_gc_setFont(Gc gc, gui_gc_Font font) { (void)gc; (void)font; }
+void gui_gc_setColorRGB(Gc gc, int red, int green, int blue) {
+    (void)gc; (void)red; (void)green; (void)blue;
+}
+void gui_gc_drawString(Gc gc, char *text, int x, int y, gui_gc_StringMode mode) {
+    (void)gc; (void)text; (void)x; (void)y; (void)mode;
+}
+void gui_gc_clipRect(Gc gc, int x, int y, int width, int height, gui_gc_ClipRectOp op) {
+    (void)gc; (void)x; (void)y; (void)width; (void)height; (void)op;
+}
+#endif
+
+static void test_symbols(Ui *ui) {
+    key_count = key_index = 0;
+    press(&KEY_NSPIRE_RIGHT, 490);
+    press(&KEY_NSPIRE_RET, 700);
+    CHECK(ui_choose_symbol(ui) == '$' && key_index == key_count);
+    press(&KEY_NSPIRE_TAB, 410);
+    press(&KEY_NSPIRE_DOWN, 410);
+    press(&KEY_NSPIRE_CLICK, 700);
+    CHECK(ui_choose_symbol(ui) == 0x039e && key_index == key_count);
+    press(&KEY_NSPIRE_LEFT, 490);
+    press(&KEY_NSPIRE_ESC, 700);
+    CHECK(ui_choose_symbol(ui) == 0 && key_index == key_count);
+    press(&KEY_NSPIRE_RIGHT, 490);
+    press(&KEY_NSPIRE_ENTER, 500);
+    CHECK(editor_symbol(SYMBOL_CONSTANTS) == 0x212f);
+    press(&KEY_NSPIRE_DOWN, 100);
+    press(&KEY_NSPIRE_CLICK, 100);
+    CHECK(editor_symbol(SYMBOL_PUNCT) == '"');
+    press(&KEY_NSPIRE_DOWN, 100);
+    press(&KEY_NSPIRE_ENTER, 100);
+    CHECK(editor_symbol(SYMBOL_RELATIONS) == 0x2265);
+    press(&KEY_NSPIRE_LEFT, 100);
+    press(&KEY_NSPIRE_ENTER, 100);
+    CHECK(editor_symbol(SYMBOL_ASCII) == '~');
+    press(&KEY_NSPIRE_ESC, 100);
+    CHECK(!editor_template(TEMPLATE_TRIG));
+}
+#endif
+
 int main(void) {
     char parent[512], child[512], other[512], file_path[512];
     Ui ui = {0};
@@ -98,40 +187,47 @@ int main(void) {
     }
     file = fopen(file_path, "wb");
     CHECK(file && fclose(file) == 0);
-#ifdef TEST_LEGACY
-    keys[key_count++] = &KEY_NSPIRE_RET;
-#endif
-    keys[key_count++] = &KEY_NSPIRE_ESC;
-    keys[key_count++] = &KEY_NSPIRE_RET;
-    keys[key_count++] = &KEY_NSPIRE_ESC;
-    keys[key_count++] = &KEY_NSPIRE_ESC;
-    keys[key_count++] = &KEY_NSPIRE_RET;
-    keys[key_count++] = &KEY_NSPIRE_DOWN;
-    keys[key_count++] = &KEY_NSPIRE_RET;
-    keys[key_count++] = &KEY_NSPIRE_RET;
+    press(&KEY_NSPIRE_ESC, 700);
+    press(&KEY_NSPIRE_RET, 700);
+    press(&KEY_NSPIRE_ESC, 50);
+    press(&KEY_NSPIRE_ESC, 50);
+    press(&KEY_NSPIRE_RET, 50);
+    press(&KEY_NSPIRE_DOWN, 50);
+    press(&KEY_NSPIRE_RET, 50);
+    press(&KEY_NSPIRE_RET, 50);
     ui.initialized = true;
-#ifdef TEST_NHEX
-    chosen = ui_choose_file(&ui, child, &create);
-#else
     chosen = ui_choose_file(&ui, child, &create, false);
-#endif
     CHECK(chosen && !strcmp(chosen, file_path));
     CHECK(!create && key_index == key_count);
     free(chosen);
+
+    key_count = key_index = 0;
+    menu_calls = 0;
+    /* Three steps up from the first row, then two separate presses back down. */
+    press(&KEY_NSPIRE_UP, 490);
+    press(&KEY_NSPIRE_DOWN, 390);
+    press(&KEY_NSPIRE_DOWN, 50);
+    press(&KEY_NSPIRE_ENTER, 700);
+    press(&KEY_NSPIRE_DOWN, 50);
+    press(&KEY_NSPIRE_CLICK, 700);
+    press(&KEY_NSPIRE_RET, 700);
+    chosen = ui_choose_file(&ui, documents, &create, false);
+    CHECK(chosen && !strcmp(chosen, file_path));
+    CHECK(!create && key_index == key_count);
+    free(chosen);
+#ifndef TEST_NHEX
+    test_symbols(&ui);
+#endif
     key_count = key_index = 0;
     menu_calls = input_calls = 0;
     cancel_path = true;
-#ifdef TEST_LEGACY
-    keys[key_count++] = &KEY_NSPIRE_2;
-    keys[key_count++] = &KEY_NSPIRE_RET;
-    keys[key_count++] = &KEY_NSPIRE_ESC;
-#endif
-#ifdef TEST_NHEX
-    chosen = ui_choose_file(&ui, child, &create);
-#else
     chosen = ui_choose_file(&ui, child, &create, false);
-#endif
     CHECK(!chosen && input_calls == 2 && key_index == key_count);
+    home_menu = true;
+    for (language = UI_ENGLISH; language <= UI_FRENCH; ++language) {
+        chosen = ui_choose_file(&ui, child, &create, true);
+        CHECK(!chosen && !create && input_calls == 2);
+    }
     CHECK(remove(file_path) == 0 && rmdir(child) == 0);
     CHECK(snprintf(other, sizeof(other), "%s/a-other", parent) > 0);
     CHECK(rmdir(other) == 0 && rmdir(parent) == 0);
@@ -140,6 +236,6 @@ int main(void) {
         CHECK(rmdir(other) == 0);
     }
     CHECK(rmdir(documents) == 0);
-    puts("PASS browser: nested parent focus, including scrolled ancestors");
+    puts("PASS browser: nested parent focus, held navigation and single opens");
     return 0;
 }

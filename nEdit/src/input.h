@@ -24,7 +24,7 @@ typedef enum {
     INPUT_NEWLINE,
     INPUT_TAB,
     INPUT_CAPS_LOCK,
-    INPUT_STICKY_KEYS,
+    INPUT_MODIFIERS,
     INPUT_BACKSPACE,
     INPUT_DELETE,
     INPUT_SYMBOLS,
@@ -34,7 +34,21 @@ typedef enum {
     INPUT_IME_NEXT,
     INPUT_SETTINGS,
     INPUT_REOPEN_ENCODING,
-    INPUT_SAVE_ENCODING
+    INPUT_SAVE_ENCODING,
+    INPUT_SELECT_LEFT,
+    INPUT_SELECT_RIGHT,
+    INPUT_SELECT_UP,
+    INPUT_SELECT_DOWN,
+    INPUT_SELECT_HOME,
+    INPUT_SELECT_END,
+    INPUT_SELECT_DOCUMENT_HOME,
+    INPUT_SELECT_DOCUMENT_END,
+    INPUT_SELECT_ALL,
+    INPUT_COPY,
+    INPUT_CUT,
+    INPUT_PASTE,
+    INPUT_PAIR,
+    INPUT_TEMPLATE
 } InputAction;
 
 typedef struct {
@@ -43,6 +57,5 @@ typedef struct {
 } InputEvent;
 
 InputEvent input_read(void);
-void input_wait(void);
 
 #endif

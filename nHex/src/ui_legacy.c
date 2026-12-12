@@ -1,8 +1,7 @@
 #include "ui.h"
-#include "version.h"
 #include "common/ui.h"
 #include "common/association.h"
-#include "common/browser.h"
+#include "common/browser_ui.h"
 
 #include <libndls.h>
 #include <nspireio/nspireio.h>
@@ -12,6 +11,11 @@
 #include <stdlib.h>
 #include <string.h>
 
+#define UI_PROGRAM "nHex-Legacy"
+#include "information.h"
+
+#define L(en, zh, fr) ui_text(en, zh, fr)
+
 #define ROW_Y 43
 #define ROW_HEIGHT 13
 #define OFFSET_X 2
@@ -20,17 +24,39 @@
 #define ASCII_X 239
 #define ASCII_STEP 9
 
+static UiCanvas label_canvas;
+static const char *frame_title, *frame_status, *frame_footer;
+
+void __real_lcd_blit(void *buffer, scr_type_t buffer_type);
+
+void __wrap_lcd_blit(void *buffer, scr_type_t buffer_type) {
+    Gc gc = label_canvas.gc;
+    const UiTheme *theme = &ui_themes[0];
+    if (!frame_title || buffer_type != SCR_320x240_565) {
+        __real_lcd_blit(buffer, buffer_type);
+        return;
+    }
+    ui_canvas_begin(&label_canvas);
+    memcpy(ui_canvas_pixels(&label_canvas), buffer,
+           SCREEN_WIDTH * SCREEN_HEIGHT * sizeof(uint16_t));
+    ui_fill(gc, 0, 0, SCREEN_WIDTH, 26, theme->bg);
+    ui_fill(gc, 0, 28, HEX_X - 2, 14, theme->bg);
+    ui_fill(gc, 0, 216, SCREEN_WIDTH, 24, theme->bg);
+    ui_draw_text_clipped(gc, frame_title, 2, 0, 316, Regular9, theme->fg);
+    ui_draw_text_clipped(gc, frame_status, 2, 13, 316, Regular9, theme->muted);
+    ui_draw_text_clipped(gc, L("OFFSET", "偏移", "DÉCALAGE"), OFFSET_X, 28, HEX_X - 2, Regular9, theme->muted);
+    ui_draw_text_clipped(gc, frame_footer, 2, 220, 316, Regular9, theme->muted);
+    ui_canvas_end(&label_canvas);
+    __real_lcd_blit(ui_canvas_pixels(&label_canvas), SCR_320x240_565);
+}
+
 static void draw_text(int x, int y, const char *text, int background, int foreground) {
     nio_vram_pixel_puts(x, y, text, background, foreground);
 }
 
-static const char *base_name(const char *path) {
-    const char *slash = strrchr(path, '/');
-    return slash ? slash + 1 : path;
-}
-
 bool ui_init(Ui *ui) {
     if (!ui) return false;
+    ui_language_init();
     ui->initialized = false;
     if (!nio_scrbuf_init()) {
         return false;
@@ -43,6 +69,8 @@ bool ui_init(Ui *ui) {
 
 void ui_destroy(Ui *ui) {
     if (ui && ui->initialized) {
+        ui_canvas_close(&label_canvas);
+        frame_title = NULL;
         nio_scrbuf_free();
         ui->initialized = false;
     }
@@ -62,7 +90,7 @@ void ui_draw(Ui *ui, Editor *editor, const char *message) {
     uint64_t size;
     uint8_t current = 0;
     bool have_current;
-    char text[128];
+    char text[128], title[128], status[128], footer[128];
     unsigned row;
 
     if (!ui || !ui->initialized || !editor) {
@@ -76,7 +104,8 @@ void ui_draw(Ui *ui, Editor *editor, const char *message) {
 
     nio_vram_fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, NIO_COLOR_WHITE);
 
-    snprintf(text, sizeof(text), "nHex-Legacy - %.30s", base_name(file_buffer_path(buffer)));
+    snprintf(text, sizeof(text), "nHex-Legacy%s - %.27s", ui->caps_lock ? " CAPS" : "",
+             browser_base_name(file_buffer_path(buffer)));
     draw_text(2, 1, text, NIO_COLOR_WHITE, NIO_COLOR_BLACK);
     if (file_buffer_modified(buffer)) {
         draw_text(290, 1, "MOD", NIO_COLOR_WHITE, NIO_COLOR_LIGHTRED);
@@ -164,183 +193,35 @@ void ui_draw(Ui *ui, Editor *editor, const char *message) {
         draw_text(2, 220, "Tab mode Ctrl+S save Ctrl+O open",
                   NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
     }
+    if (ui_language() != UI_ENGLISH &&
+        (label_canvas.gc || ui_canvas_open(&label_canvas))) {
+        snprintf(title, sizeof(title), "nHex-Legacy%s - %.27s%s", ui->caps_lock ? " CAPS" : "", browser_base_name(file_buffer_path(buffer)),
+                 file_buffer_modified(buffer) ? L(" MOD", " 已修改", " MOD") : "");
+        if (have_current) snprintf(text, sizeof(text), "%02X", current);
+        else strcpy(text, "--");
+        snprintf(status, sizeof(status), L("Size:%llu Off:%08llX Byte:%s %s %s", "大小:%llu 偏移:%08llX 字节:%s %s %s", "Taille:%llu Pos:%08llX Octet:%s %s %s"),
+                 (unsigned long long)size, (unsigned long long)editor->cursor_offset,
+                 text,
+                 editor->mode == EDIT_MODE_HEX ? "HEX" : "ASCII",
+                 editor->mode == EDIT_MODE_HEX ? (editor->high_nibble ? L("HIGH", "高位", "HAUT") : L("LOW", "低位", "BAS")) : "");
+        snprintf(footer, sizeof(footer), "%s", message && message[0] ? message :
+                 L("Tab mode  Ctrl+S save  Ctrl+O open", "Tab 模式　Ctrl+S 保存　Ctrl+O 打开", "Tab mode  Ctrl+S enregistrer  Ctrl+O ouvrir"));
+        frame_title = title; frame_status = status; frame_footer = footer;
+    }
     nio_vram_draw();
-}
-
-#define BROWSER_VISIBLE_ROWS 20
-
-
-static int wait_browser_key(void) {
-    for (;;) {
-        if (isKeyPressed(KEY_NSPIRE_UP)) return 1;
-        if (isKeyPressed(KEY_NSPIRE_DOWN)) return 2;
-        if (isKeyPressed(KEY_NSPIRE_RET) || isKeyPressed(KEY_NSPIRE_ENTER) ||
-            isKeyPressed(KEY_NSPIRE_CLICK)) return 3;
-        if (isKeyPressed(KEY_NSPIRE_ESC)) return 4;
-        msleep(10);
-    }
-}
-
-
-static char *browse_for_file(Ui *ui, const char *initial_path) {
-    BrowserItem *items;
-    char directory[NHEX_PATH_MAX];
-    char parent_selection[BROWSER_NAME_MAX] = "";
-    const char *documents = get_documents_dir();
-    size_t count = 0;
-    size_t selected = 0;
-    size_t top = 0;
-    char *result = NULL;
-
-    if (!ui || !ui->initialized ||
-        !browser_initial_directory(directory, sizeof(directory), initial_path, documents)) {
-        return NULL;
-    }
-    items = (BrowserItem *)malloc(BROWSER_MAX_ITEMS * sizeof(*items));
-    if (!items) {
-        ui_message("Open failed", "Not enough memory for file browser");
-        return NULL;
-    }
-    for (;;) {
-        char text[160];
-        size_t row;
-        int key;
-        if (!browser_load_directory(directory, items, &count, sizeof(directory))) {
-            ui_message("Open failed", "Cannot read this directory");
-            break;
-        }
-        if (parent_selection[0]) {
-            selected = browser_find_item(items, count, parent_selection);
-            parent_selection[0] = '\0';
-        }
-        if (selected >= count) selected = count ? count - 1 : 0;
-        if (top > selected) top = selected;
-        if (selected >= top + BROWSER_VISIBLE_ROWS) {
-            top = selected - BROWSER_VISIBLE_ROWS + 1;
-        }
-
-        nio_vram_fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, NIO_COLOR_WHITE);
-        snprintf(text, sizeof(text), "Open: %.44s", base_name(directory));
-        draw_text(2, 2, text, NIO_COLOR_WHITE, NIO_COLOR_BLACK);
-        snprintf(text, sizeof(text), "%.52s", directory);
-        draw_text(2, 13, text, NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-        nio_vram_fill(0, 23, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-        for (row = 0; row < BROWSER_VISIBLE_ROWS && top + row < count; ++row) {
-            size_t index = top + row;
-            int y = 27 + (int)row * 9;
-            int background = index == selected ? NIO_COLOR_BLUE : NIO_COLOR_WHITE;
-            int foreground = index == selected ? NIO_COLOR_WHITE : NIO_COLOR_BLACK;
-            snprintf(text, sizeof(text), "    %.47s", items[index].name);
-            draw_text(2, y, text, background, foreground);
-            if (items[index].is_directory) {
-                for (int r = 0; r < UI_FOLDER_HEIGHT; ++r)
-                    for (int c = 0; c < UI_FOLDER_WIDTH; ++c)
-                        if (ui_folder_bitmap[r] & (1u << (UI_FOLDER_WIDTH - 1 - c)))
-                            nio_vram_fill(8 + c, y + r, 1, 1, foreground);
-            }
-        }
-        if (count == 0) {
-            draw_text(2, 31, "(empty directory)", NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-        }
-        nio_vram_fill(0, 211, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-        draw_text(2, 220, "Enter open/enter dir  Esc up/back",
-                  NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-        nio_vram_draw();
-
-        key = wait_browser_key();
-        wait_no_key_pressed();
-        if (key == 1 && count) {
-            selected = selected > 0 ? selected - 1 : count - 1;
-        } else if (key == 2 && count) {
-            selected = selected + 1 < count ? selected + 1 : 0;
-        } else if (key == 3 && count) {
-            char full_path[NHEX_PATH_MAX];
-            if (!browser_join_path(full_path, sizeof(full_path), directory, items[selected].name)) {
-                ui_message("Open failed", "Selected path is too long");
-            } else if (items[selected].is_directory) {
-                strcpy(directory, full_path);
-                selected = top = 0;
-            } else {
-                size_t length = strlen(full_path);
-                result = (char *)malloc(length + 1);
-                if (result) {
-                    memcpy(result, full_path, length + 1);
-                } else {
-                    ui_message("Open failed", "Not enough memory for selected path");
-                }
-                break;
-            }
-        } else if (key == 4) {
-            if (!strcmp(directory, documents)) {
-                break;
-            }
-            snprintf(parent_selection, sizeof(parent_selection), "%s", base_name(directory));
-            browser_parent_directory(directory, documents);
-            selected = top = 0;
-        }
-    }
-    free(items);
-    return result;
-}
-
-static void draw_save_confirmation(unsigned selected) {
-    static const char *options[] = {
-        "1  Save",
-        "2  Discard changes",
-        "3  Cancel"
-    };
-    unsigned index;
-    nio_vram_fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, NIO_COLOR_WHITE);
-    draw_text(2, 4, "nHex-Legacy", NIO_COLOR_WHITE, NIO_COLOR_BLACK);
-    draw_text(2, 18, "Save changes?", NIO_COLOR_WHITE, NIO_COLOR_LIGHTRED);
-    draw_text(2, 31, "This file has unsaved modifications.",
-              NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-    nio_vram_fill(0, 44, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-    for (index = 0; index < sizeof(options) / sizeof(options[0]); ++index) {
-        int y = 72 + (int)index * 39;
-        int background = index == selected ? NIO_COLOR_BLUE : NIO_COLOR_WHITE;
-        int foreground = index == selected ? NIO_COLOR_WHITE : NIO_COLOR_BLACK;
-        nio_vram_fill(20, (unsigned)(y - 8), 280, 28, (unsigned)background);
-        draw_text(30, y, options[index], background, foreground);
-    }
-    nio_vram_fill(0, 211, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-    draw_text(2, 220, "Up/Down choose Enter select Esc cancel",
-              NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-    nio_vram_draw();
-}
-
-static int wait_save_confirmation_key(void) {
-    for (;;) {
-        if (isKeyPressed(KEY_NSPIRE_UP)) return -1;
-        if (isKeyPressed(KEY_NSPIRE_DOWN)) return -2;
-        if (isKeyPressed(KEY_NSPIRE_RET) || isKeyPressed(KEY_NSPIRE_ENTER) ||
-            isKeyPressed(KEY_NSPIRE_CLICK)) return 100;
-        if (isKeyPressed(KEY_NSPIRE_ESC)) return 3;
-        if (isKeyPressed(KEY_NSPIRE_1)) return 1;
-        if (isKeyPressed(KEY_NSPIRE_2)) return 2;
-        if (isKeyPressed(KEY_NSPIRE_3)) return 3;
-        msleep(10);
-    }
+    frame_title = NULL;
 }
 
 int ui_confirm_save(Ui *ui) {
-    unsigned selected = 0;
-    if (!ui || !ui->initialized) {
-        return 3;
-    }
-    for (;;) {
-        int action;
-        draw_save_confirmation(selected);
-        action = wait_save_confirmation_key();
-        wait_no_key_pressed();
-        if (action == -1) {
-            selected = selected > 0 ? selected - 1 : 2;
-        } else if (action == -2) {
-            selected = selected < 2 ? selected + 1 : 0;
-        } else {
-            return action == 100 ? (int)selected + 1 : action;
-        }
-    }
+    UiCanvas canvas;
+    int choice;
+    const char *options[] = {L("1  Save", "1  保存", "1  Enregistrer"), L("2  Discard changes", "2  放弃更改", "2  Abandonner les modifications"), L("3  Cancel", "3  取消", "3  Annuler")};
+    if (!ui || !ui->initialized) return 3;
+    ui_canvas_close(&label_canvas);
+    if (!ui_canvas_open(&canvas)) return 3;
+    choice = ui_menu(&canvas, L("Save changes?", "保存更改？", "Enregistrer les modifications ?"), options, 3, 0);
+    ui_canvas_close(&canvas);
+    return choice < 0 ? 3 : choice + 1;
 }
 
 char *ui_prompt(const char *title, const char *label, const char *initial) {
@@ -353,79 +234,35 @@ char *ui_prompt(const char *title, const char *label, const char *initial) {
     return value;
 }
 
-static void show_information_pages(Ui *ui, bool about);
-
-static void draw_open_menu(unsigned selected) {
-    static const char *options[] = {
-        "1  Browse files", "2  Enter path", "3  Create file",
-        "4  Help", "5  About nHex-Legacy", "6  File associations", "7  Cancel"
+char *ui_choose_file(Ui *ui, const char *initial_path, bool *create, bool home) {
+    const char *items[] = {
+        L("Browse files", "浏览文件", "Parcourir les fichiers"), L("Enter path", "输入路径", "Saisir un chemin"), L("Create file", "新建文件", "Créer un fichier"), L("Help", "帮助", "Aide"), L("About nHex-Legacy", "关于 nHex-Legacy", "À propos de nHex-Legacy"),
+        L("File associations", "文件关联", "Associations de fichiers"), home ? L("Exit nHex-Legacy", "退出 nHex-Legacy", "Quitter nHex-Legacy") : L("Cancel", "取消", "Annuler")
     };
-    unsigned index;
-    nio_vram_fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, NIO_COLOR_WHITE);
-    draw_text(2, 4, "nHex-Legacy - Open", NIO_COLOR_WHITE, NIO_COLOR_BLACK);
-    draw_text(2, 17, "Choose an action", NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-    nio_vram_fill(0, 30, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-    for (index = 0; index < sizeof(options) / sizeof(options[0]); ++index) {
-        int y = 43 + (int)index * 24;
-        int background = index == selected ? NIO_COLOR_BLUE : NIO_COLOR_WHITE;
-        int foreground = index == selected ? NIO_COLOR_WHITE : NIO_COLOR_BLACK;
-        nio_vram_fill(20, (unsigned)(y - 6), 280, 24, (unsigned)background);
-        draw_text(30, y, options[index], background, foreground);
-    }
-    nio_vram_fill(0, 211, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-    draw_text(2, 220, "Up/Down choose Enter select Esc cancel",
-              NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-    nio_vram_draw();
-}
-
-static int wait_open_menu_key(void) {
-    for (;;) {
-        if (isKeyPressed(KEY_NSPIRE_UP)) return -1;
-        if (isKeyPressed(KEY_NSPIRE_DOWN)) return -2;
-        if (isKeyPressed(KEY_NSPIRE_RET) || isKeyPressed(KEY_NSPIRE_ENTER) ||
-            isKeyPressed(KEY_NSPIRE_CLICK)) return 100;
-        if (isKeyPressed(KEY_NSPIRE_ESC)) return 0;
-        if (isKeyPressed(KEY_NSPIRE_1)) return 1;
-        if (isKeyPressed(KEY_NSPIRE_2)) return 2;
-        if (isKeyPressed(KEY_NSPIRE_3)) return 3;
-        if (isKeyPressed(KEY_NSPIRE_4)) return 4;
-        if (isKeyPressed(KEY_NSPIRE_5)) return 5;
-        if (isKeyPressed(KEY_NSPIRE_6)) return 6;
-        if (isKeyPressed(KEY_NSPIRE_7)) return 7;
-        msleep(10);
-    }
-}
-
-char *ui_choose_file(Ui *ui, const char *initial_path, bool *create) {
+    UiCanvas canvas;
     unsigned selected = 0;
     if (create) *create = false;
+    if (!ui || !ui->initialized) return NULL;
+    ui_canvas_close(&label_canvas);
     for (;;) {
-        char *path;
+        char *path = NULL;
         int action;
-        draw_open_menu(selected);
-        action = wait_open_menu_key();
-        wait_no_key_pressed();
-        if (action == -1) {
-            selected = selected > 0 ? selected - 1 : 6;
-            continue;
-        }
-        if (action == -2) {
-            selected = selected < 6 ? selected + 1 : 0;
-            continue;
-        }
-        if (action == 100) action = (int)selected + 1;
-        if (action > 0) selected = (unsigned)action - 1;
+        if (!ui_canvas_open(&canvas)) return NULL;
+        action = ui_menu(&canvas, home ? UI_PROGRAM : L("nHex-Legacy - Open", "nHex-Legacy - 打开", "nHex-Legacy - Ouvrir"), items, sizeof(items) / sizeof(items[0]), selected);
+        if (action == 0) path = browser_choose_file(&canvas, initial_path, NHEX_PATH_MAX);
+        ui_canvas_close(&canvas);
+        if (action < 0) return NULL;
+        selected = (unsigned)action++;
         if (action == 1) {
-            path = browse_for_file(ui, initial_path);
             if (path) return path;
         } else if (action == 2) {
-            path = ui_prompt("nHex-Legacy - Open", "File path",
+            path = ui_prompt(L("nHex-Legacy - Open", "nHex-Legacy - 打开", "nHex-Legacy - Ouvrir"), L("File path", "文件路径", "Chemin du fichier"),
                              initial_path && initial_path[0] ? initial_path : get_documents_dir());
             if (path) return path;
         } else if (action == 3) {
             char suggested[NHEX_PATH_MAX];
             snprintf(suggested, sizeof(suggested), "%s/new.bin", get_documents_dir());
-            path = ui_prompt("nHex-Legacy - New File", "New file path", suggested);
+            path = ui_prompt(L("nHex-Legacy - New File", "nHex-Legacy - 新建文件", "nHex-Legacy - Nouveau fichier"), L("New file path", "新文件路径", "Chemin du nouveau fichier"), suggested);
             if (path) {
                 if (create) *create = true;
                 return path;
@@ -442,101 +279,21 @@ char *ui_choose_file(Ui *ui, const char *initial_path, bool *create) {
     }
 }
 
-static int wait_information_key(void) {
-    for (;;) {
-        if (isKeyPressed(KEY_NSPIRE_LEFT)) return -1;
-        if (isKeyPressed(KEY_NSPIRE_RIGHT) || isKeyPressed(KEY_NSPIRE_TAB)) return 1;
-        if (isKeyPressed(KEY_NSPIRE_ESC) || isKeyPressed(KEY_NSPIRE_MENU) ||
-            isKeyPressed(KEY_NSPIRE_RET) || isKeyPressed(KEY_NSPIRE_ENTER) ||
-            isKeyPressed(KEY_NSPIRE_CLICK)) return 0;
-        msleep(10);
-    }
-}
-
-static void draw_information_page(bool about) {
-    static const char *help_lines[] = {
-        "Navigation",
-        "Arrows        Move cursor",
-        "Shift+Up/Dn   Page up/down",
-        "Ctrl+Left     Row start",
-        "Ctrl+Right    Row end",
-        "Editing",
-        "Tab           HEX / ASCII",
-        "0-9 A-F       Enter hex digit",
-        "ASCII keys    Enter character",
-        "Files",
-        "Ctrl+N        Create file",
-        "Ctrl+E        Extend size",
-        "Ctrl+O        Open (Browse/Path)",
-        "Ctrl+S        Save",
-        "Ctrl+Shift+S  Save As",
-        "Ctrl+R        Reload",
-        "Ctrl+G        Go To offset",
-        "Menu          Help / About",
-        "Esc           Cancel / Exit"
-    };
-    static const char *about_lines[] = {
-        "nHex-Legacy",
-        "Native byte-oriented hex editor",
-        "",
-        "TI-Nspire CX / CX II",
-        "Built for Ndless",
-        "Version " NKITS_VERSION,
-        NKITS_STAGE,
-        "Commit " NKITS_COMMIT,
-        "",
-        "Copyright (c) 2026 Ziyang-Bai.",
-        "GNU GPL v3 licensed.",
-        "No warranty; see LICENSE."
-    };
-    const char *const *lines = about ? about_lines : help_lines;
-    size_t count = about ? sizeof(about_lines) / sizeof(about_lines[0])
-                         : sizeof(help_lines) / sizeof(help_lines[0]);
-    size_t index;
-
-    nio_vram_fill(0, 0, SCREEN_WIDTH, SCREEN_HEIGHT, NIO_COLOR_WHITE);
-    draw_text(2, 3, about ? "About nHex-Legacy" : "nHex-Legacy Help",
-              NIO_COLOR_WHITE, NIO_COLOR_BLACK);
-    draw_text(284, 3, about ? "2/2" : "1/2",
-              NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-    nio_vram_fill(0, 17, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-    for (index = 0; index < count; ++index) {
-        bool heading = !about && (!strcmp(lines[index], "Navigation") ||
-                                  !strcmp(lines[index], "Editing") ||
-                                  !strcmp(lines[index], "Files"));
-        draw_text(6, 24 + (int)index * 9, lines[index], NIO_COLOR_WHITE,
-                  heading ? NIO_COLOR_BLUE : NIO_COLOR_BLACK);
-    }
-    nio_vram_fill(0, 211, SCREEN_WIDTH, 1, NIO_COLOR_GRAY);
-    draw_text(2, 220, "Left/Right switch  Enter/Esc back",
-              NIO_COLOR_WHITE, NIO_COLOR_LIGHTBLACK);
-    nio_vram_draw();
-}
-
-static void show_information_pages(Ui *ui, bool about) {
-    if (!ui || !ui->initialized) {
-        return;
-    }
-    wait_no_key_pressed();
-    for (;;) {
-        int direction;
-        draw_information_page(about);
-        direction = wait_information_key();
-        wait_no_key_pressed();
-        if (direction == 0) {
-            return;
-        }
-        about = !about;
-    }
-}
-
 void ui_show_menu(Ui *ui) {
-    int choice;
-    if (!ui || !ui->initialized) {
-        return;
-    }
-    choice = (int)show_msgbox_3b("nHex-Legacy", "Information", "Help", "About", "Cancel");
-    if (choice == 1 || choice == 2) {
-        show_information_pages(ui, choice == 2);
+    UiCanvas canvas;
+    unsigned selected = 0;
+    const char *items[] = {L("Help", "帮助", "Aide"), L("About", "关于", "À propos"), L("File associations", "文件关联", "Associations de fichiers"), L("Cancel", "取消", "Annuler")};
+    if (!ui || !ui->initialized) return;
+    ui_canvas_close(&label_canvas);
+    for (;;) {
+        int choice;
+        if (!ui_canvas_open(&canvas)) return;
+        choice = ui_menu(&canvas, L("nHex-Legacy - Information", "nHex-Legacy - 信息", "nHex-Legacy - Informations"), items, 4, selected);
+        ui_canvas_close(&canvas);
+        if (choice < 0 || choice == 3) return;
+        selected = (unsigned)choice;
+        if (choice == 2) association_show("bin");
+        else show_information_pages(ui, choice == 1);
     }
 }
+

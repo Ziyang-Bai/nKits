@@ -121,6 +121,7 @@ size_t editor_line_number(const Editor *editor) {
 void editor_init(Editor *editor, TextBuffer *buffer) {
     editor->buffer = buffer;
     editor->cursor_offset = 0;
+    editor->anchor_offset = 0;
     editor->top_offset = 0;
     editor->preferred_column = 0;
     editor->visible_rows = NEDIT_VISIBLE_ROWS;
@@ -172,7 +173,21 @@ static bool move_vertical(Editor *editor, bool down) {
     return true;
 }
 
-bool editor_move(Editor *editor, EditorMove move) {
+size_t editor_selection(const Editor *editor, size_t *start) {
+    if (editor->anchor_offset < editor->cursor_offset) {
+         *start = editor->anchor_offset;
+        return editor->cursor_offset - *start;
+    }
+     *start = editor->cursor_offset;
+    return editor->anchor_offset - *start;
+}
+
+bool editor_selected(const Editor *editor, size_t offset) {
+    return (editor->anchor_offset <= offset && offset < editor->cursor_offset) ||
+            (editor->cursor_offset <= offset && offset < editor->anchor_offset);
+}
+
+bool editor_select(Editor *editor, EditorMove move) {
     size_t size = text_buffer_size(editor->buffer);
     bool moved = false;
     unsigned count = 1;
@@ -238,58 +253,99 @@ bool editor_move(Editor *editor, EditorMove move) {
     return moved;
 }
 
+void editor_select_all(Editor *editor) {
+    editor->anchor_offset = 0;
+    editor_select(editor, EDIT_MOVE_DOCUMENT_END);
+}
+
+bool editor_move(Editor *editor, EditorMove move) {
+    bool moved;
+    if (editor->anchor_offset != editor->cursor_offset &&
+        (move == EDIT_MOVE_LEFT || move == EDIT_MOVE_RIGHT)) {
+        size_t start;
+        size_t length = editor_selection(editor, &start);
+        editor->cursor_offset = move == EDIT_MOVE_LEFT ? start : start + length;
+        editor->preferred_column = editor_column(editor);
+        editor_ensure_visible(editor);
+        moved = true;
+    } else {
+        moved = editor_select(editor, move);
+    }
+    editor->anchor_offset = editor->cursor_offset;
+    return moved;
+}
+
+static void finish_edit(Editor *editor, size_t start, size_t advance) {
+    /* Editing between malformed bytes can join them into a valid character. */
+    editor->cursor_offset = character_start(editor, start + advance);
+    editor->anchor_offset = editor->cursor_offset;
+    if (start < editor->top_offset) editor->top_offset = editor_line_start(editor, start);
+    editor->preferred_column = editor_column(editor);
+    editor_ensure_visible(editor);
+}
+
+static bool insert(Editor *editor, const uint8_t *data, size_t length, size_t advance) {
+    size_t start;
+    size_t removed = editor_selection(editor, &start);
+    if (!length) return true;
+    if (!text_buffer_replace(editor->buffer, start, removed, data, length)) return false;
+    finish_edit(editor, start, advance);
+    return true;
+}
+
+bool editor_insert_span(Editor *editor, const uint8_t *data, size_t length) {
+    return insert(editor, data, length, length);
+}
+
+bool editor_insert_pair(Editor *editor, uint32_t value) {
+    if (value == '[') return insert(editor, (const uint8_t *)"[]", 2, 1);
+    if (value == '{') return insert(editor, (const uint8_t *)"{}", 2, 1);
+    return false;
+}
+
 bool editor_insert_character(Editor *editor, uint32_t value) {
     uint8_t bytes[4];
     size_t length;
     if (value < 0x20 || (value >= 0x7f && value <= 0x9f) ||
         (value >= 0xd800 && value <= 0xdfff) || value > 0x10ffff) return false;
     length = text_encoding_encode(TEXT_ENCODING_UTF8, value, bytes);
-    if (!text_buffer_insert_span(editor->buffer, editor->cursor_offset, bytes, length)) return false;
-    editor->cursor_offset += length;
-    editor->preferred_column = editor_column(editor);
-    editor_ensure_visible(editor);
-    return true;
+    return editor_insert_span(editor, bytes, length);
 }
 
 bool editor_insert_newline(Editor *editor) {
-    if (!text_buffer_insert(editor->buffer, editor->cursor_offset, '\n')) return false;
-    editor->cursor_offset++;
-    editor->preferred_column = 0;
-    editor_ensure_visible(editor);
-    return true;
+    return editor_insert_span(editor, (const uint8_t *)"\n", 1);
 }
 
 bool editor_insert_tab(Editor *editor) {
     static const uint8_t spaces[NEDIT_TAB_WIDTH] = {' ', ' ', ' ', ' '};
-    if (!text_buffer_insert_span(editor->buffer, editor->cursor_offset,
-                                 spaces, sizeof(spaces))) return false;
-    editor->cursor_offset += sizeof(spaces);
-    editor->preferred_column = editor_column(editor);
-    editor_ensure_visible(editor);
+    return editor_insert_span(editor, spaces, sizeof(spaces));
+}
+
+static bool erase(Editor *editor, bool backward) {
+    size_t start;
+    size_t length = editor_selection(editor, &start);
+    if (!length) {
+        if (backward) {
+            if (!start) return false;
+            start = character_start(editor, start - 1);
+            length = editor->cursor_offset - start;
+        } else {
+            uint32_t value;
+            length = editor_character_at(editor, start, &value);
+            if (!length) return false;
+        }
+    }
+    if (!text_buffer_delete(editor->buffer, start, length)) return false;
+    finish_edit(editor, start, 0);
     return true;
 }
 
 bool editor_backspace(Editor *editor) {
-    size_t start;
-    if (editor->cursor_offset == 0) return false;
-    start = character_start(editor, editor->cursor_offset - 1);
-    if (!text_buffer_delete(editor->buffer, start, editor->cursor_offset - start)) return false;
-    /* Deleting between malformed bytes can join them into a valid character. */
-    editor->cursor_offset = character_start(editor, start);
-    editor->preferred_column = editor_column(editor);
-    editor_ensure_visible(editor);
-    return true;
+    return erase(editor, true);
 }
 
 bool editor_delete(Editor *editor) {
-    uint32_t value;
-    size_t length = editor_character_at(editor, editor->cursor_offset, &value);
-    if (length == 0 ||
-        !text_buffer_delete(editor->buffer, editor->cursor_offset, length)) return false;
-    editor->cursor_offset = character_start(editor, editor->cursor_offset);
-    editor->preferred_column = editor_column(editor);
-    editor_ensure_visible(editor);
-    return true;
+    return erase(editor, false);
 }
 
 bool editor_go_to_line(Editor *editor, const char *expression) {
@@ -313,6 +369,7 @@ bool editor_go_to_line(Editor *editor, const char *expression) {
     }
     if (line != (size_t)requested) return false;
     editor->cursor_offset = offset;
+    editor->anchor_offset = offset;
     editor->preferred_column = 0;
     editor_ensure_visible(editor);
     return true;

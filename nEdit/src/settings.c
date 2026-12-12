@@ -8,7 +8,7 @@
 #include <stdio.h>
 #include <string.h>
 
-#define L(en, zh) ui_text(en, zh, en)
+#define L(en, zh, fr) ui_text(en, zh, fr)
 
 static char directory[NEDIT_PATH_MAX];
 static char path[NEDIT_PATH_MAX];
@@ -21,15 +21,16 @@ bool settings_pinyin_first(void) { return pinyin_first; }
 void settings_init(const char *program) {
     char legacy[NEDIT_PATH_MAX], line[80];
     const char *slash = program ? strrchr(program, '/') : NULL;
+    const char *documents = config_documents(get_documents_dir());
     FILE *file;
     pinyin_first = false;
     path[0] = '\0';
     if (slash && (size_t)(slash - program) < sizeof(directory)) {
         memcpy(directory, program, slash - program);
         directory[slash - program] = '\0';
-    } else snprintf(directory, sizeof(directory), "%s", get_documents_dir());
+    } else snprintf(directory, sizeof(directory), "%s", documents);
     if (!browser_join_path(legacy, sizeof(legacy), directory, "nedit-settings.tns") ||
-        !config_path(path, sizeof(path), get_documents_dir(), "nedit-settings.tns", legacy) ||
+        !config_path(path, sizeof(path), documents, "nedit-settings.tns", legacy) ||
         !(file = fopen(path, "rb"))) return;
     while (fgets(line, sizeof(line), file)) {
         line[strcspn(line, "\r\n")] = '\0';
@@ -54,19 +55,19 @@ bool settings_set_order(bool first) {
 }
 
 void settings_show(void) {
-    const char *const orders[] = {L("English > Pinyin", "英文 > 拼音"), L("Pinyin > English", "拼音 > 英文"), NULL};
+    const char *const orders[] = {L("English > Pinyin", "英文 > 拼音", "Anglais > Pinyin"), L("Pinyin > English", "拼音 > 英文", "Pinyin > Anglais"), NULL};
     int order = pinyin_first;
     UiField fields[] = {
-        {.label = L("Input method order", "输入法顺序"), .type = UI_FIELD_CHOICE, .value = &order,
+        {.label = L("Input method order", "输入法顺序", "Ordre des méthodes de saisie"), .type = UI_FIELD_CHOICE, .value = &order,
          .min = 0, .max = 1, .step = 1, .choices = orders},
-        {.label = L("Flag: next installed input method", "Flag：切换已安装的输入法"), .type = UI_FIELD_LABEL},
-        {.label = L("First installed entry starts on open", "打开文件时启用首个已安装项"), .type = UI_FIELD_LABEL},
-        {.label = ime_available(directory) ? L("Pinyin module: installed", "拼音模块：已安装") :
-                   L("Pinyin: install nedit-pinyin.tns here", "拼音：同目录安装 nedit-pinyin.tns"), .type = UI_FIELD_LABEL}
+        {.label = L("Flag: next installed input method", "Flag：切换已安装的输入法", "Flag : méthode installée suivante"), .type = UI_FIELD_LABEL},
+        {.label = L("First installed entry starts on open", "打开文件时启用首个已安装项", "Première méthode installée à l’ouverture"), .type = UI_FIELD_LABEL},
+        {.label = ime_available(directory) ? L("Pinyin module: installed", "拼音模块：已安装", "Module Pinyin : installé") :
+                   L("Pinyin: install nedit-pinyin.tns here", "拼音：同目录安装 nedit-pinyin.tns", "Pinyin : installer nedit-pinyin.tns ici"), .type = UI_FIELD_LABEL}
     };
-    if (ui_form(L("nEdit - Settings", "nEdit - 设置"), fields, sizeof(fields) / sizeof(fields[0])) &&
+    if (ui_form(L("nEdit - Settings", "nEdit - 设置", "nEdit - Réglages"), fields, sizeof(fields) / sizeof(fields[0])) &&
         !settings_set_order(order != 0))
-        ui_message(L("Settings", "设置"), L("Could not save input method order. Previous settings were kept.", "无法保存输入法顺序，原设置未变。"));
+        ui_message(L("Settings", "设置", "Réglages"), L("Could not save input method order. Previous settings were kept.", "无法保存输入法顺序，原设置未变。", "Impossible d’enregistrer l’ordre de saisie. Les réglages précédents sont conservés."));
 }
 
 bool settings_choose_encoding(TextEncoding *encoding, bool reopen) {
@@ -83,7 +84,7 @@ bool settings_choose_encoding(TextEncoding *encoding, bool reopen) {
         if (*encoding == encodings[i]) selected = i;
     }
     if (!ui_canvas_open(&canvas)) return false;
-    choice = ui_menu(&canvas, reopen ? L("Reopen with encoding", "按编码重新打开") : L("Save with encoding", "按编码保存"),
+    choice = ui_menu(&canvas, reopen ? L("Reopen with encoding", "按编码重新打开", "Rouvrir avec un encodage") : L("Save with encoding", "按编码保存", "Enregistrer avec un encodage"),
                      labels, sizeof(labels) / sizeof(labels[0]), selected);
     ui_canvas_close(&canvas);
     if (choice < 0) return false;

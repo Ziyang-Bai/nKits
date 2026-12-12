@@ -16,7 +16,7 @@
 
 typedef struct {
     InputAction action;
-    uint8_t character;
+    uint32_t character;
     const char *status;
 } Step;
 
@@ -49,19 +49,17 @@ char *ui_prompt(const char *title, const char *label, const char *initial) {
     CHECK(false);
     return NULL;
 }
-char *ui_choose_file(Ui *ui, const char *initial, bool *create) {
-    (void)ui; (void)initial; (void)create;
+char *ui_choose_file(Ui *ui, const char *initial, bool *create, bool home) {
+    (void)ui; (void)initial; (void)create; (void)home;
     CHECK(false);
     return NULL;
 }
 void ui_show_menu(Ui *ui) { (void)ui; CHECK(false); }
 UiLanguage ui_language(void) { return language; }
 const char *ui_text(const char *english, const char *chinese, const char *french) {
-    (void)french;
-    return language == UI_CHINESE ? chinese : english;
+    return language == UI_CHINESE ? chinese : language == UI_FRENCH ? french : english;
 }
-void input_wait(void) {}
-void wait_no_key_pressed(void) {}
+uint32_t editor_symbol(unsigned page) { (void)page; CHECK(false); return 0; }
 const char *get_documents_dir(void) { return "build"; }
 InputEvent input_read(void) {
     const Step *step;
@@ -90,18 +88,46 @@ static void expect_file(const char *path, const char *text) {
 
 int main(void) {
     char open_error[256];
+    const Step input[] = {
+        {INPUT_CHARACTER, 0x4e41, NULL},
+        {INPUT_CHARACTER, 'g', "HEX accepts 0-9 and A-F"},
+        {INPUT_CHARACTER, '4', "HEX accepts 0-9 and A-F"},
+        {INPUT_CHARACTER, '1', NULL},
+        {INPUT_TOGGLE_MODE, 0, NULL},
+        {INPUT_UNSUPPORTED, 0, NULL},
+        {INPUT_CHARACTER, 0x03c0, "Printable ASCII only"},
+        {INPUT_CHARACTER, 0x03b8, "Printable ASCII only"},
+        {INPUT_CHARACTER, 0x4e2d, "Printable ASCII only"},
+        {INPUT_CHARACTER, 0x7f, "Printable ASCII only"},
+        {INPUT_CHARACTER, 0x1f, "Printable ASCII only"},
+        {INPUT_CHARACTER, ' ', "Printable ASCII only"},
+        {INPUT_CHARACTER, '~', NULL},
+        {INPUT_SAVE, 0, NULL}, {INPUT_EXIT, 0, NULL}
+    };
     const Step english_save[] = {
         {INPUT_CHARACTER, 'A', NULL}, {INPUT_SAVE, 0, NULL}, {INPUT_EXIT, 0, "Save failed"}
     };
     const Step chinese_save[] = {
         {INPUT_CHARACTER, 'A', NULL}, {INPUT_SAVE, 0, NULL}, {INPUT_EXIT, 0, "保存失败"}
     };
+    const Step french_save[] = {
+        {INPUT_CHARACTER, 'A', NULL}, {INPUT_SAVE, 0, NULL}, {INPUT_EXIT, 0, "Enregistrement impossible"}
+    };
     remove(INPUT_PATH);
     remove(INPUT_PATH ".nhex.backup");
-    for (unsigned chinese = 0; chinese < 2; ++chinese) {
-        language = chinese ? UI_CHINESE : UI_ENGLISH;
-        expected_title = chinese ? "打开失败" : "Open failed";
-        snprintf(open_error, sizeof(open_error), chinese ? "无法打开文件：%s" : "cannot open file: %s",
+    write_file(INPUT_PATH, "text");
+    CHECK(app_init(&app, INPUT_PATH));
+    steps = input;
+    step_count = sizeof(input) / sizeof(input[0]);
+    step_index = 0;
+    app_run(&app);
+    CHECK(step_index == step_count && app.quit);
+    app_destroy(&app);
+    expect_file(INPUT_PATH, "A ~t");
+    CHECK(remove(INPUT_PATH) == 0);
+    for (language = UI_ENGLISH; language <= UI_FRENCH; ++language) {
+        expected_title = ui_text("Open failed", "打开失败", "Ouverture impossible");
+        snprintf(open_error, sizeof(open_error), ui_text("cannot open file: %s", "无法打开文件：%s", "impossible d’ouvrir le fichier : %s"),
                  strerror(ENOENT));
         expected_message = open_error;
         message_count = 0;
@@ -112,11 +138,12 @@ int main(void) {
         write_file(INPUT_PATH, "text");
         write_file(INPUT_PATH ".nhex.backup", "recovery");
         CHECK(app_init(&app, INPUT_PATH));
-        expected_title = chinese ? "保存失败" : "Save failed";
-        expected_message = chinese ? "备份已存在，请先恢复或删除：" INPUT_PATH ".nhex.backup"
-                                   : "backup already exists; recover or remove " INPUT_PATH ".nhex.backup";
+        expected_title = ui_text("Save failed", "保存失败", "Enregistrement impossible");
+        expected_message = ui_text("backup already exists; recover or remove " INPUT_PATH ".nhex.backup",
+                                   "备份已存在，请先恢复或删除：" INPUT_PATH ".nhex.backup",
+                                   "la sauvegarde existe déjà ; restaurer ou supprimer : " INPUT_PATH ".nhex.backup");
         message_count = 0;
-        steps = chinese ? chinese_save : english_save;
+        steps = language == UI_CHINESE ? chinese_save : language == UI_FRENCH ? french_save : english_save;
         step_count = sizeof(english_save) / sizeof(english_save[0]);
         step_index = 0;
         app_run(&app);
@@ -127,6 +154,6 @@ int main(void) {
         CHECK(remove(INPUT_PATH) == 0);
         CHECK(remove(INPUT_PATH ".nhex.backup") == 0);
     }
-    puts("PASS nHex: English/Chinese open and backup errors");
+    puts("PASS nHex: English/Chinese/French open and backup errors");
     return 0;
 }

@@ -497,6 +497,15 @@ static void test_composition(void) {
     require(run(&f) == 1 && !f.text[0] && !f.preedit[0], "Flag cancels without commit");
 
     memset(&f, 0, sizeof(f));
+    type(&f, "ni");
+    action(&f, INPUT_MODIFIERS);
+    action(&f, INPUT_CAPS_LOCK);
+    type(&f, "hao ");
+    action(&f, INPUT_IME_NEXT);
+    require(run(&f) == 1 && f.forwards == 2 && f.commits == 1 && !strcmp(f.text, "你好"),
+        "modifier indicators preserve the composition");
+
+    memset(&f, 0, sizeof(f));
     type(&f, "nihao");
     action(&f, INPUT_EXIT);
     type(&f, "hao ");

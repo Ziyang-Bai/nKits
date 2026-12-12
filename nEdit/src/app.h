@@ -16,8 +16,9 @@ typedef struct {
     bool file_open;
     bool quit;
     bool caps_lock;
-    bool sticky_keys;
     bool pinyin_active;
+    uint8_t *clipboard;
+    size_t clipboard_length;
     char status[NEDIT_STATUS_MAX];
 } App;
 

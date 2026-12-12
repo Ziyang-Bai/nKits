@@ -26,6 +26,7 @@ typedef enum {
 typedef struct {
     TextBuffer *buffer;
     size_t cursor_offset;
+    size_t anchor_offset;
     size_t top_offset;
     size_t preferred_column;
     unsigned visible_rows;
@@ -33,6 +34,12 @@ typedef struct {
 
 void editor_init(Editor *editor, TextBuffer *buffer);
 bool editor_move(Editor *editor, EditorMove move);
+bool editor_select(Editor *editor, EditorMove move);
+void editor_select_all(Editor *editor);
+bool editor_selected(const Editor *editor, size_t offset);
+size_t editor_selection(const Editor *editor, size_t *start);
+bool editor_insert_span(Editor *editor, const uint8_t *data, size_t length);
+bool editor_insert_pair(Editor *editor, uint32_t value);
 bool editor_insert_character(Editor *editor, uint32_t value);
 bool editor_insert_newline(Editor *editor);
 bool editor_insert_tab(Editor *editor);

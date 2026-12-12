@@ -25,6 +25,6 @@ void ime_ui_draw(Gc gc, const ImeView *view) {
         text(gc, label, 6, y, theme->muted);
         text(gc, view->candidates[i], 24, y, theme->fg);
     }
-    if (!view->count) text(gc, ui_text("No candidates", "无候选字", "No candidates"), 6, NEDIT_COMPOSITION_Y + 20, theme->muted);
+    if (!view->count) text(gc, ui_text("No candidates", "无候选字", "Aucun candidat"), 6, NEDIT_COMPOSITION_Y + 20, theme->muted);
     gui_gc_clipRect(gc, 0, 0, UI_WIDTH, UI_HEIGHT, GC_CRO_SET);
 }
