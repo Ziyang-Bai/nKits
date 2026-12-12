@@ -166,12 +166,15 @@ jobs:
 
           shopt -s globstar nullglob
           files=(packages/**/*.tns)
-          gh release upload nightly "${files[@]}" packages/LICENSE packages/nSee/nsee-notices.zip packages/nEdit/nedit-notices.zip --clobber
+          zip -qjr bundle.zip packages
+          gh release upload nightly bundle.zip "${files[@]}" packages/LICENSE packages/nSee/nsee-notices.zip packages/nEdit/nedit-notices.zip --clobber
 
           {
             echo "Unstable nKits tools built from $GH_REPO@$GITHUB_SHA."
             echo
             echo "This prerelease is updated automatically after successful default-branch builds."
+            echo
+            echo "[Download all packages (bundle.zip)](https://github.com/$GH_REPO/releases/download/nightly/bundle.zip)"
             echo
             for file in "${files[@]}"; do
               name="${file##*/}"
