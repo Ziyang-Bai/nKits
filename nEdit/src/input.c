@@ -47,7 +47,7 @@ InputEvent input_read(void) {
             if (!ctrl) return (InputEvent){INPUT_CHARACTER, key.code};
             switch (key.code) {
                 case 'a': action = INPUT_SELECT_ALL; break;
-                case 'c': action = INPUT_COPY; break;
+                case 'c': action = shift ? INPUT_SEND : INPUT_COPY; break;
                 case 'x': action = INPUT_CUT; break;
                 case 'v': action = INPUT_PASTE; break;
                 case 'g': action = INPUT_GOTO; break;

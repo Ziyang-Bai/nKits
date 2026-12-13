@@ -48,5 +48,6 @@ int main(int argc, char **argv) {
     host = (ImeHost *)address;
     /* The synchronous native caller owns this host until pinyin_run returns. */
     PinyinOptions options = load_options();
+    pinyin_phrases_load(&pinyin_phrases, get_documents_dir());
     return pinyin_run(host, &options);
 }

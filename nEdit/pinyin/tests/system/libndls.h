@@ -5,6 +5,7 @@
 #include <stdint.h>
 
 typedef struct { int id; } t_key;
+static const t_key KEY_NSPIRE_CTRL = {1}, KEY_NSPIRE_SHIFT = {2};
 
 struct s_ns_event {
     uint32_t timestamp;

@@ -18,7 +18,7 @@
     } \
 } while (0)
 
-typedef enum { KEY, HOME, CONFIRM, PROMPT, MESSAGE, IME, ENCODING, SETTINGS, SYMBOL, DRAW } StepKind;
+typedef enum { KEY, HOME, CONFIRM, PROMPT, MESSAGE, IME, ENCODING, SETTINGS, SYMBOL, DRAW, SEND } StepKind;
 typedef struct {
     StepKind kind;
     unsigned value;
@@ -115,6 +115,12 @@ bool settings_choose_encoding(TextEncoding *encoding, bool reopen) {
     return step->value != TEXT_ENCODING_AUTO;
 }
 bool ime_available(const char *directory) { (void)directory; return module_installed; }
+bool ime_send(const char *directory, char *text, size_t length, UiLanguage selected) {
+    const Step *step = next_step(SEND);
+    CHECK(!strcmp(directory, settings_directory()) && selected == language);
+    CHECK(length == strlen(step->path) && !memcmp(text, step->path, length));
+    return step->value != 0;
+}
 int ime_run(const char *directory, ImeHost *host) {
     const Step *step = next_step(IME);
     ImeView view = {.preedit = ""};
@@ -122,6 +128,10 @@ int ime_run(const char *directory, ImeHost *host) {
     host->draw(host->context, &view);
     for (uint32_t i = 0; i < step->character; ++i) {
         InputEvent event = host->read(host->context);
+        if (event.action == INPUT_SEND) {
+            CHECK(!host->forward(host->context, event));
+            return 0;
+        }
         if (event.action != INPUT_CHARACTER) CHECK(host->forward(host->context, event));
         host->draw(host->context, &view);
     }
@@ -218,6 +228,16 @@ int main(void) {
         {KEY, INPUT_MODIFIERS, 1, NULL}, {DRAW, 1, 1, NULL},
         {KEY, INPUT_CHARACTER, 'z', NULL}, {DRAW, 0, 1, NULL},
         {KEY, INPUT_SAVE, 0, NULL}, {HOME, 0, 0, NULL}
+    };
+    const Step send[] = {
+        {KEY, INPUT_SEND, 0, NULL}, {MESSAGE, 0, 0, "Select text"},
+        {KEY, INPUT_SELECT_RIGHT, 0, NULL}, {KEY, INPUT_COPY, 0, NULL},
+        {KEY, INPUT_SELECT_ALL, 0, NULL}, {KEY, INPUT_SEND, 0, NULL},
+        {SEND, 0, 0, "A\n中"}, {MESSAGE, 0, 0, "nConfig"},
+        {KEY, INPUT_IME_NEXT, 0, NULL}, {IME, 0, 1, NULL},
+        {KEY, INPUT_SEND, 0, NULL}, {SEND, 1, 0, "A\n中"},
+        {MESSAGE, 0, 0, "Ctrl+Shift+V"}, {IME, 1, 0, NULL},
+        {KEY, INPUT_PASTE, 0, NULL}, {KEY, INPUT_SAVE, 0, NULL}, {HOME, 0, 0, NULL}
     };
     const Step clipboard[] = {
         {KEY, INPUT_SELECT_ALL, 0, NULL}, {KEY, INPUT_PASTE, 0, NULL},
@@ -339,6 +359,9 @@ int main(void) {
     RUN(symbols, INPUT_PATH);
     expect_file(INPUT_PATH, "π[{sin(10^x)}]");
     module_installed = true;
+    write_file(INPUT_PATH, "A\n中");
+    RUN(send, INPUT_PATH);
+    expect_file(INPUT_PATH, "A");
     write_file(INPUT_PATH, "replace\nkeep");
     RUN(pinyin_replace, INPUT_PATH);
     expect_file(INPUT_PATH, "中文\nkeep");

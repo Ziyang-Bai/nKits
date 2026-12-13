@@ -10,7 +10,16 @@ TI-Nspire CX / CX II 的原生工具集，基于 Ndless SDK 构建。
 
 - 阅读或编辑文本时，将文件命名为 `example.txt.tns`，用 nTexts 或 nEdit 打开。
 - 使用拼音输入时，将 `nedit-pinyin.tns` 放在「我的文档」根目录，供 nEdit 和 nConfig 共用。在 nEdit 中按 Flag 切换中英文。
-- 在系统文档中使用拼音时，打开 nConfig，启用「系统拼音」。该功能适用于 CX II / CX II CAS，需 OS 6.4.0.74 和 Ndless r2023。
+
+### nConfig 系统集成
+
+CX II / CX II CAS（OS 6.4.0.74，Ndless r2023）可在 nConfig 中开启以下功能。将 `nconfig.tns` 放入 `ndless/startup` 可在开机时自动应用设置。
+
+- **系统微调 → 我的文档增强**：显示完整文件名，支持打开、重命名和删除非 `.tns` 文件。按 Menu 或 Doc，在原菜单末尾选择搜索、属性、打开方式、新建、固定或最近文件。搜索支持名称和扩展名，新建文本或二进制文件后直接进入编辑器。
+- **打开文件**：Enter 使用「Ndless 配置 → 文件关联」中的程序；未关联的 `.txt`、`.cfg` 优先用 nEdit，其他非 `.tns` 文件优先用 nHex。Ctrl+Enter 只为本次打开选择程序。
+- **系统微调 → 首页快捷启动器**：从首页「设置」启动常用程序或打开最近和固定的文件。按 Menu 调整顺序、取消固定或移除条目。
+- **输入法 → 个人词库**：添加拼音和短语，供系统拼音与 nEdit 共用。选中已有短语可置顶或删除。
+- **输入法 → 系统拼音**：启用后，在 nEdit 选中文字，按 Ctrl+Shift+C 发送。在系统文本框的中文模式输入 `vv` 再按 Flag 预览；也可按住 Ctrl+Shift 再按 V，系统会同时切换大写锁定。按 Enter 粘贴、Esc 取消、Del 清空。停用系统拼音或重启后清空剪贴板。
 
 ## 特性
 
@@ -21,7 +30,7 @@ TI-Nspire CX / CX II 的原生工具集，基于 Ndless SDK 构建。
 | nTexts | `nTexts.tns` | 阅读纯文本，支持书签、搜索、章节跳转和进度保存 |
 | nSee | `nsee.tns` | 浏览、缩放和平移 JPEG、PNG、BMP 和 DIB 图片 |
 | nUSB | `nusb.tns` | 在 USB 存储设备与计算器之间复制、移动文件，支持断点续传和回收站 |
-| nConfig | `nconfig.tns` | 管理 Ndless 配置、文件关联、启动项和系统拼音 |
+| nConfig | `nconfig.tns` | 管理 Ndless 配置、启动项、系统微调和输入法 |
 | nClock | `nclock.tns` | 显示常驻时钟，设置倒计时 |
 | nCapture | `ncapture.tns` | 用快捷键截取系统画面 |
 | nProtect | `nprotect.tns` | 为「我的文档」入口设置访问保护 |

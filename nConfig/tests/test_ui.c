@@ -6,8 +6,9 @@
 
 static char documents[] = "/tmp/nconfig-ui-XXXXXX";
 static UiLanguage language;
-static bool pinyin, skip_save, shutdown_menu;
-static unsigned save_calls, information_calls;
+static bool pinyin, skip_save, shutdown_menu, show_files, launcher;
+static const char *documents_error, *launcher_error;
+static unsigned save_calls, information_calls, phrase_calls;
 static bool information_about;
 static int answers[4];
 static unsigned answer_count, answer_index;
@@ -42,6 +43,21 @@ const char *power_issue(void) { return NULL; }
 bool power_set_enabled(bool value, const char **error) {
     shutdown_menu = value; *error = NULL; return true;
 }
+bool documents_enabled(void) { return show_files; }
+bool documents_set_enabled(bool value, const char **error) {
+    *error = documents_error;
+    if (*error) return false;
+    show_files = value;
+    return true;
+}
+bool launcher_enabled(void) { return launcher; }
+bool launcher_set_enabled(bool value, const char **error) {
+    *error = launcher_error;
+    if (*error) return false;
+    launcher = value;
+    return true;
+}
+void phrases_menu(void) { ++phrase_calls; }
 bool ime_enabled(void) { return pinyin; }
 const char *ime_issue(void) { return unavailable ? "Module unavailable" : NULL; }
 bool ime_set_enabled(bool value, const char **error) { pinyin = value; *error = NULL; return true; }
@@ -93,6 +109,11 @@ void ui_information(const char *program, const char *description,
                     const char *license, bool about) {
     assert(!strcmp(program, title) && description[0] && !strcmp(license, "GPL-3.0-or-later"));
     assert(lines == help && count == sizeof(help) / sizeof(*help));
+    for (unsigned i = 0; i < count; ++i) {
+        const char *row = lines[i][language];
+        const char *tab = strchr(row, '\t');
+        assert(tab && tab != row && tab[1]);
+    }
     ++information_calls; information_about = about;
 }
 bool ui_form(const char *heading, UiField *fields, unsigned count) {
@@ -124,19 +145,34 @@ int ui_menu(UiCanvas *canvas, const char *heading, const char *const *items, uns
     assert(!strcmp(heading, steps[step_index].heading));
     assert(selected == steps[step_index].selected);
     if (!strcmp(heading, title)) {
-        assert(count == 10 && !strcmp(items[9], L("Exit", "退出", "Quitter")));
-        assert(!strcmp(items[4], L("Skip save confirmation", "跳过保存确认", "Ignorer la confirmation")));
+        assert(count <= UI_VISIBLE_ROWS && !strcmp(items[count - 1], L("Exit", "退出", "Quitter")));
+    }
+    if (!strcmp(heading, L("System tweaks", "系统微调", "Réglages système"))) {
+        assert(count == 4 && !strcmp(items[0], L("Skip save confirmation", "跳过保存确认", "Ignorer la confirmation")));
+    }
+    if (!strcmp(heading, L("Input methods", "输入法", "Méthodes de saisie"))) {
+        assert(count == 2 && !strcmp(items[1], L("Personal phrases", "个人词库", "Expressions personnelles")));
     }
     if (!strcmp(heading, L("System Pinyin", "系统拼音", "Pinyin système"))) {
         assert(count == 4 && !strcmp(items[2], L("Pinyin settings", "拼音设置", "Réglages Pinyin")));
         assert(!strcmp(items[3], L("Back", "返回", "Retour")));
     }
-    if (!strcmp(heading, L("Power off in Home settings", "首页设置中的“关机”", "Éteindre dans les réglages"))) {
+    const bool *enabled = NULL;
+    if (!strcmp(heading, L("Power off in Home settings", "首页设置中的“关机”", "Éteindre dans les réglages")))
+        enabled = &shutdown_menu;
+    if (!strcmp(heading, L("Home quick launcher", "首页快捷启动器", "Lanceur rapide de l’accueil")))
+        enabled = &launcher;
+    if (!strcmp(heading, L("My Documents enhancements", "我的文档增强", "Outils de Mes classeurs")))
+        enabled = &show_files;
+    if (enabled) {
         assert(count == 3);
-        assert(!strcmp(items[0], shutdown_menu ? L("Status: On", "状态：开启", "État : actif") :
-                                               L("Status: Off", "状态：关闭", "État : inactif")));
+        assert(!strcmp(items[0], *enabled ? L("Status: On", "状态：开启", "État : actif") :
+                                          L("Status: Off", "状态：关闭", "État : inactif")));
+        assert(!strcmp(items[1], *enabled ? L("Turn off", "关闭", "Désactiver") : L("Turn on", "开启", "Activer")));
     }
-    return steps[step_index++].choice;
+    int choice = steps[step_index++].choice;
+    assert(choice < (int)count);
+    return choice;
 }
 
 static void step(const char *heading, unsigned selected, int choice) {
@@ -165,17 +201,42 @@ static void test_menus(void) {
     char self[FILENAME_MAX];
     reset(script, sizeof(script) / sizeof(*script));
     pinyin = false;
+    unsigned before = phrase_calls;
+    const char *input = L("Input methods", "输入法", "Méthodes de saisie");
     step(title, 0, 3);
+    step(input, 0, 0);
     step(L("System Pinyin", "系统拼音", "Pinyin système"), 0, 1);
     step(L("System Pinyin", "系统拼音", "Pinyin système"), 1, -1);
-    step(title, 3, 2);
+    step(input, 0, 1);
+    step(input, 1, -1);
+    step(title, 3, 1);
     step(L("Startup", "启动项", "Démarrage"), 0, 1);
     step(L("Startup", "启动项", "Démarrage"), 1, -1);
-    step(title, 2, -1);
+    step(title, 1, 3);
+    step(input, 1, -1);
+    step(title, 3, -1);
     join(self, "nconfig.tns");
-    assert(nconfig_run(self) == 0 && pinyin);
+    assert(nconfig_run(self) == 0 && pinyin && phrase_calls == before + 1);
     assert(step_index == step_count && key_index == key_count);
     assert(messages == 0);
+}
+
+static void test_ndless_menu(void) {
+    char self[FILENAME_MAX], path[FILENAME_MAX];
+    join(self, "nconfig.tns");
+    join(path, "ndless.cfg.tns");
+    const char *heading = L("Ndless configuration", "Ndless 配置", "Configuration Ndless");
+    reset(NULL, 0);
+    step(title, 0, 0);
+    step(heading, 0, 2);
+    step(heading, 2, 1);
+    step(L("All configuration", "全部配置", "Toute la configuration"), 0, -1);
+    step(heading, 1, 0);
+    step(L("File associations", "文件关联", "Associations de fichiers"), 0, -1);
+    step(heading, 0, -1);
+    step(title, 0, -1);
+    assert(nconfig_run(self) == 0 && step_index == step_count);
+    assert(messages == 2 && !strcmp(last_message, path));
 }
 
 static void test_pinyin_settings(App *app) {
@@ -210,7 +271,7 @@ static void test_save_warning(App *app) {
     step(heading, 1, 1);
     step(heading, 1, 1);
     step(heading, 1, 2);
-    save_page(app);
+    save_page(app, heading);
     assert(!skip_save && save_calls == before + 2 && answer_index == answer_count);
     assert(step_index == step_count);
 }
@@ -221,14 +282,91 @@ static void test_power_menu(void) {
     reset(NULL, 0);
     shutdown_menu = false;
     const char *heading = L("Power off in Home settings", "首页设置中的“关机”", "Éteindre dans les réglages");
-    step(title, 0, 5);
+    const char *tweaks = L("System tweaks", "系统微调", "Réglages système");
+    step(title, 0, 2);
+    step(tweaks, 0, 1);
     step(heading, 0, 1);
     step(heading, 1, -1);
-    step(title, 5, 5);
+    step(tweaks, 1, -1);
+    step(title, 2, 2);
+    step(tweaks, 1, 1);
     step(heading, 0, 1);
     step(heading, 1, 2);
-    step(title, 5, 9);
+    step(tweaks, 1, -1);
+    step(title, 2, 6);
     assert(nconfig_run(self) == 0 && step_index == step_count && !shutdown_menu);
+}
+
+static void test_launcher_menu(void) {
+    char self[FILENAME_MAX];
+    join(self, "nconfig.tns");
+    const char *tweaks = L("System tweaks", "系统微调", "Réglages système");
+    const char *heading = L("Home quick launcher", "首页快捷启动器", "Lanceur rapide de l’accueil");
+    reset(NULL, 0);
+    step(title, 0, 2);
+    step(tweaks, 0, 2);
+    step(heading, 0, 0);
+    step(heading, 0, 1);
+    step(heading, 1, -1);
+    step(tweaks, 2, -1);
+    step(title, 2, -1);
+    assert(nconfig_run(self) == 0 && step_index == step_count && launcher);
+    assert(messages == 1 && strstr(last_message, L("Home > Settings", "首页 > 设置", "Accueil > Réglages")));
+
+    launcher_error = "Cannot write file";
+    for (int attempt = 0; attempt < 2; ++attempt) {
+        reset(NULL, 0);
+        step(title, 0, 2);
+        step(tweaks, 0, 2);
+        step(heading, 0, 1);
+        step(heading, 1, 2);
+        step(tweaks, 2, -1);
+        step(title, 2, -1);
+        assert(nconfig_run(self) == 0 && step_index == step_count);
+        if (launcher_error) {
+            assert(launcher && messages == 1);
+            assert(!strcmp(last_message, L("Cannot write file", "无法写入文件", "Impossible d’écrire le fichier")));
+            launcher_error = NULL;
+        } else assert(!launcher && !messages);
+    }
+}
+
+static void test_documents_menu(void) {
+    char self[FILENAME_MAX];
+    join(self, "nconfig.tns");
+    const char *tweaks = L("System tweaks", "系统微调", "Réglages système");
+    const char *heading = L("My Documents enhancements", "我的文档增强", "Outils de Mes classeurs");
+    reset(NULL, 0);
+    step(title, 0, 2);
+    step(tweaks, 0, 3);
+    step(heading, 0, 0);
+    step(heading, 0, 1);
+    step(heading, 1, -1);
+    step(tweaks, 3, -1);
+    step(title, 2, 6);
+    assert(nconfig_run(self) == 0 && step_index == step_count && show_files);
+    assert(messages == 1 && strstr(last_message, L("My Documents", "我的文档", "Mes classeurs")));
+
+    reset(NULL, 0);
+    documents_error = "Native file browser changed; restart calculator";
+    step(title, 0, 2);
+    step(tweaks, 0, 3);
+    step(heading, 0, 1);
+    step(heading, 1, 2);
+    step(tweaks, 3, -1);
+    step(title, 2, -1);
+    assert(nconfig_run(self) == 0 && step_index == step_count && show_files);
+    assert(messages == 1 && strstr(last_message, L("restart", "重启", "redémarrez")));
+
+    reset(NULL, 0);
+    documents_error = NULL;
+    step(title, 0, 2);
+    step(tweaks, 0, 3);
+    step(heading, 0, 1);
+    step(heading, 1, 2);
+    step(tweaks, 3, -1);
+    step(title, 2, -1);
+    assert(nconfig_run(self) == 0 && step_index == step_count && !show_files && !messages);
 }
 
 static void test_information(void) {
@@ -236,9 +374,9 @@ static void test_information(void) {
     join(self, "nconfig.tns");
     reset(NULL, 0);
     unsigned before = information_calls;
-    step(title, 0, 7);
-    step(title, 7, 8);
-    step(title, 8, 9);
+    step(title, 0, 4);
+    step(title, 4, 5);
+    step(title, 5, 6);
     assert(nconfig_run(self) == 0 && step_index == step_count);
     assert(information_calls == before + 2 && information_about);
 }
@@ -273,15 +411,27 @@ static void test_browse(App *app) {
     };
     char output[FILENAME_MAX];
     reset(script, sizeof(script) / sizeof(*script));
-    assert(!browse(app, PICK_FILE, output));
+    assert(!browse(&app->canvas, &app->startup, PICK_FILE, output));
     assert(key_index == key_count && frame_count == 7);
     assert(!strcmp(frames[5], "gamma") && !strcmp(frames[6], "beta"));
 
     const TestKey held[] = {{KEY_NSPIRE_DOWN.id, 420}, {KEY_NSPIRE_ENTER.id, 600}};
     reset(held, sizeof(held) / sizeof(*held));
-    assert(browse(app, PICK_FILE, output));
+    assert(browse(&app->canvas, &app->startup, PICK_FILE, output));
     assert(key_index == key_count && frame_count == 3);
     assert(!strcmp(output, app->config.path));
+
+    const TestKey pick[] = {
+        {KEY_NSPIRE_DOWN.id, 20}, {KEY_NSPIRE_ENTER.id, 20},
+        {KEY_NSPIRE_DOWN.id, 20}, {KEY_NSPIRE_ENTER.id, 20}, {KEY_NSPIRE_ENTER.id, 20}
+    };
+    reset(pick, sizeof(pick) / sizeof(*pick));
+    assert(nconfig_pick_file(output));
+    char expected[FILENAME_MAX];
+    join(expected, "beta/gamma/inside.txt");
+    assert(!strcmp(output, expected));
+    reset(script, sizeof(script) / sizeof(*script));
+    assert(!nconfig_pick_file(output) && !strcmp(output, expected));
 }
 
 static void cleanup(void) {
@@ -309,8 +459,11 @@ int main(void) {
     app.loaded = true;
     for (language = UI_ENGLISH; language <= UI_FRENCH; ++language) {
         test_menus();
+        test_ndless_menu();
         test_save_warning(&app);
         test_power_menu();
+        test_launcher_menu();
+        test_documents_menu();
         test_information();
         test_error_language();
         test_pinyin_settings(&app);

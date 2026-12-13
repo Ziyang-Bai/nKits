@@ -36,6 +36,8 @@ typedef struct {
     const PinyinOptions *options;
 } PinyinMatch;
 
+PinyinPhrases pinyin_phrases;
+
 static uint32_t matches[(sizeof(pinyin_texts) / sizeof(*pinyin_texts) + 31) / 32];
 static uint32_t transitions[sizeof(pinyin_syllables) / sizeof(*pinyin_syllables)]
     [PINYIN_MAX_LETTERS];
@@ -154,15 +156,13 @@ static void match_words(const PinyinMatch *match, size_t index, uint32_t positio
     }
 }
 
-static size_t lookup_options(const PinyinMatch *match, const PinyinKey *entry,
-        size_t page, ImeView *view) {
+static size_t lookup_options(const PinyinMatch *match, const PinyinKey *entry) {
     static char key[PINYIN_MAX_LETTERS + 1];
     static uint32_t boundaries;
     static PinyinOptions options;
     static bool valid;
     static size_t total;
-    size_t i, exact = 0, seen = 0;
-    uint32_t previous = UINT32_MAX;
+    size_t i;
     if (!valid || strcmp(key, match->key) || boundaries != match->boundaries ||
         options.abbreviation != match->options->abbreviation || options.fuzzy != match->options->fuzzy) {
         memset(computed, 0, sizeof(computed));
@@ -183,44 +183,80 @@ static size_t lookup_options(const PinyinMatch *match, const PinyinKey *entry,
         options = *match->options;
         valid = true;
     }
-    if (entry) {
-        for (i = entry->first; i < (size_t)entry->first + entry->count; ++i) {
-            const PinyinWord *word = &pinyin_words[i];
-            if ((word->boundaries & match->boundaries) != match->boundaries ||
-                word->rank == previous) continue;
-            previous = word->rank;
-            ++exact;
+    return total;
+}
+
+static const char *composed_word(const PinyinMatch *match);
+
+static bool promoted(const char *const *phrases, size_t count, const char *text) {
+    for (size_t i = 0; i < count; ++i)
+        if (!strcmp(phrases[i], text)) return true;
+    return false;
+}
+
+static void lookup_words(const PinyinMatch *match, const PinyinKey *entry,
+                         size_t page, ImeView *view) {
+    const char *phrases[PINYIN_PHRASE_LIMIT];
+    const char *composed = NULL;
+    size_t count = 0, exact = 0, extra = 0;
+    for (unsigned i = 0; i < pinyin_phrases.count; ++i) {
+        const PinyinPhrase *phrase = &pinyin_phrases.items[i];
+        if (!strcmp(phrase->key, match->key)) phrases[count++] = phrase->text;
+    }
+    if (match->options->abbreviation || match->options->fuzzy)
+        extra = lookup_options(match, entry);
+    if (extra && count) {
+        for (size_t i = 0; i < sizeof(matches) / sizeof(*matches); ++i)
+            for (uint32_t bits = matches[i]; bits; bits &= bits - 1)
+                if (promoted(phrases, count, word_text(i * 32 + __builtin_ctz(bits)))) --extra;
+    }
+    for (unsigned pass = 0; pass < 2; ++pass) {
+        size_t seen = 0, skip = view->page * NEDIT_IME_CANDIDATES;
+        if (pass) {
+            for (; seen < count; ++seen) {
+                if (seen < skip) continue;
+                view->candidates[view->count++] = phrases[seen];
+                if (view->count == NEDIT_IME_CANDIDATES) return;
+            }
+        }
+        if (entry && (!pass || skip < count + exact)) {
+            uint32_t previous = UINT32_MAX;
+            for (size_t i = entry->first; i < (size_t)entry->first + entry->count; ++i) {
+                const PinyinWord *word = &pinyin_words[i];
+                if ((word->boundaries & match->boundaries) != match->boundaries ||
+                    word->rank == previous) continue;
+                previous = word->rank;
+                if (promoted(phrases, count, word_text(previous))) continue;
+                if (!pass) ++exact;
+                else if (seen++ >= skip) {
+                    view->candidates[view->count++] = word_text(previous);
+                    if (view->count == NEDIT_IME_CANDIDATES) return;
+                }
+            }
+        }
+        if (!pass) {
+            if (!exact && !extra) {
+                composed = composed_word(match);
+                if (composed && promoted(phrases, count, composed)) composed = NULL;
+            }
+            view->total = count + exact + extra + (composed != NULL);
+            if (!view->total) return;
+            size_t last = (view->total - 1) / NEDIT_IME_CANDIDATES;
+            view->page = page < last ? page : last;
         }
     }
-    view->total = exact + total;
-    if (!view->total) return 0;
-    if (page > (view->total - 1) / NEDIT_IME_CANDIDATES)
-        page = (view->total - 1) / NEDIT_IME_CANDIDATES;
-    view->page = page;
-    previous = UINT32_MAX;
-    if (entry && page * NEDIT_IME_CANDIDATES < exact) {
-        for (i = entry->first; i < (size_t)entry->first + entry->count; ++i) {
-            const PinyinWord *word = &pinyin_words[i];
-            if ((word->boundaries & match->boundaries) != match->boundaries ||
-                word->rank == previous) continue;
-            previous = word->rank;
-            if (seen++ < page * NEDIT_IME_CANDIDATES) continue;
-            view->candidates[view->count++] = word_text(word->rank);
-            if (view->count == NEDIT_IME_CANDIDATES) return view->total;
+    if (composed) view->candidates[view->count++] = composed;
+    if (!extra) return;
+    size_t seen = count + exact;
+    for (size_t i = 0; i < sizeof(matches) / sizeof(*matches); ++i) {
+        for (uint32_t bits = matches[i]; bits; bits &= bits - 1) {
+            uint32_t rank = i * 32 + __builtin_ctz(bits);
+            if (promoted(phrases, count, word_text(rank)) || seen++ < view->page * NEDIT_IME_CANDIDATES)
+                continue;
+            view->candidates[view->count++] = word_text(rank);
+            if (view->count == NEDIT_IME_CANDIDATES) return;
         }
     }
-    seen = exact;
-    for (i = 0; i < sizeof(matches) / sizeof(*matches); ++i) {
-        uint32_t bits = matches[i];
-        while (bits) {
-            unsigned bit = (unsigned)__builtin_ctz(bits);
-            bits &= bits - 1;
-            if (seen++ < page * NEDIT_IME_CANDIDATES) continue;
-            view->candidates[view->count++] = word_text((uint32_t)(i * 32 + bit));
-            if (view->count == NEDIT_IME_CANDIDATES) return view->total;
-        }
-    }
-    return view->total;
 }
 
 static void compose_parts(const uint32_t *words, const unsigned char *next,
@@ -296,6 +332,14 @@ static void lookup_option_parts(const PinyinMatch *match, ImeView *view) {
     compose_parts(words, next, match->length, text, sizeof(text), view);
 }
 
+static const char *composed_word(const PinyinMatch *match) {
+    ImeView parts = {0};
+    lookup_parts(match->key, match->length, match->boundaries, &parts);
+    if (!parts.total && (match->options->abbreviation || match->options->fuzzy))
+        lookup_option_parts(match, &parts);
+    return parts.candidates[0];
+}
+
 void pinyin_lookup(const char *preedit, size_t page, const PinyinOptions *options, ImeView *view) {
     char key[PINYIN_MAX_LETTERS + 1];
     uint32_t boundaries = 0;
@@ -320,34 +364,8 @@ void pinyin_lookup(const char *preedit, size_t page, const PinyinOptions *option
     if (separator) return;
     key[length] = '\0';
     entry = find_key(key);
-    if (options->abbreviation || options->fuzzy) {
-        PinyinMatch match = {key, length, boundaries, options};
-        if (lookup_options(&match, entry, page, view)) return;
-        lookup_parts(key, length, boundaries, view);
-        if (!view->total) lookup_option_parts(&match, view);
-        return;
-    }
-    if (!entry) {
-        lookup_parts(key, length, boundaries, view);
-        return;
-    }
-    for (i = entry->first; i < (size_t)entry->first + entry->count; ++i) {
-        if ((pinyin_words[i].boundaries & boundaries) == boundaries) ++view->total;
-    }
-    if (!view->total) {
-        lookup_parts(key, length, boundaries, view);
-        return;
-    }
-    if (page > (view->total - 1) / NEDIT_IME_CANDIDATES)
-        page = (view->total - 1) / NEDIT_IME_CANDIDATES;
-    view->page = page;
-    length = 0;
-    for (i = entry->first; i < (size_t)entry->first + entry->count; ++i) {
-        if ((pinyin_words[i].boundaries & boundaries) != boundaries) continue;
-        if (length++ < page * NEDIT_IME_CANDIDATES) continue;
-        view->candidates[view->count++] = word_text(pinyin_words[i].rank);
-        if (view->count == NEDIT_IME_CANDIDATES) break;
-    }
+    PinyinMatch match = {key, length, boundaries, options};
+    lookup_words(&match, entry, page, view);
 }
 
 void pinyin_reset(PinyinState *state) {

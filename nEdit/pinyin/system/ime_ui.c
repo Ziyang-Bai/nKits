@@ -82,7 +82,7 @@ void ime_ui_restore(ImeUi *ui) {
     ui->backed = false;
 }
 
-static void draw(ImeUi *ui, const ImeView *view) {
+static void draw(ImeUi *ui, const ImeView *view, const char *preview) {
     ime_ui_restore(ui);
     Gc source = ui->source;
     if (!ui->canvas.gc || !source) return;
@@ -106,7 +106,7 @@ static void draw(ImeUi *ui, const ImeView *view) {
     ui->fill(gc, ui->x, ui->y, ui->width, 1);
     if (view) {
         char label[32];
-        size_t pages = view->total / NEDIT_IME_CANDIDATES +
+        size_t pages = preview ? view->total : view->total / NEDIT_IME_CANDIDATES +
                        (view->total % NEDIT_IME_CANDIDATES != 0);
         ui->format(label, sizeof(label), "%lu/%lu",
                    (unsigned long)(view->total ? view->page + 1 : 0), (unsigned long)pages);
@@ -124,7 +124,9 @@ static void draw(ImeUi *ui, const ImeView *view) {
             text(ui, view->candidates[i], x + 18, CANDIDATE_Y, width - 22,
                  CANDIDATE_HEIGHT, selected ? theme->highlight_fg : theme->fg);
         }
-        if (view->preedit[0] && !view->count)
+        if (preview)
+            text(ui, preview, 6, CANDIDATE_Y, UI_WIDTH - 12, CANDIDATE_HEIGHT, theme->fg);
+        else if (view->preedit[0] && !view->count)
             text(ui, "无候选字", 6, CANDIDATE_Y, UI_WIDTH - 12, CANDIDATE_HEIGHT,
                  theme->muted);
     } else {
@@ -139,12 +141,19 @@ static void draw(ImeUi *ui, const ImeView *view) {
 }
 
 void ime_ui_draw(ImeUi *ui, const ImeView *view) {
-    draw(ui, view);
+    draw(ui, view, NULL);
+}
+
+void ime_ui_clipboard(ImeUi *ui, const char *line, UiLanguage language, size_t page, size_t pages) {
+    ImeView view = {.page = page, .total = pages};
+    view.preedit = ui_text_for(language, "Enter: paste  Del: clear  Esc: cancel",
+        "Enter 粘贴  Del 清空  Esc 取消", "Entrée : coller  Suppr : vider  Échap");
+    draw(ui, &view, line);
 }
 
 void ime_ui_hint(ImeUi *ui, bool chinese) {
     if (chinese) ime_ui_restore(ui);
-    else draw(ui, NULL);
+    else draw(ui, NULL, NULL);
 }
 
 void ime_ui_paint(ImeUi *ui) {

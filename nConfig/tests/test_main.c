@@ -5,6 +5,8 @@ static jmp_buf finished;
 static int program_status;
 static bool owner_alive;
 static bool power_owner;
+static bool launcher_owner;
+static bool install_documents, documents_owner;
 static void leave_program(int status) __attribute__((noreturn));
 
 #define main nconfig_main
@@ -25,6 +27,23 @@ bool power_init(const char **error) {
 }
 
 bool power_retained(void) { return power_owner; }
+
+bool launcher_init(const char **error) {
+    *error = NULL;
+    if (launcher_owner) nl_set_resident();
+    return true;
+}
+
+bool launcher_retained(void) { return launcher_owner; }
+
+bool documents_init(const char **error) {
+    *error = NULL;
+    documents_owner = install_documents;
+    if (documents_owner) nl_set_resident();
+    return true;
+}
+
+bool documents_retained(void) { return documents_owner; }
 
 int nl_exec(const char *name, int argc, char **args) {
     (void)name; (void)argc; (void)args;
@@ -97,6 +116,14 @@ int main(void) {
     reset(0x1042aee0u, "");
     power_owner = true;
     assert(launch(true) && !running);
+
+    power_owner = false;
+    install_documents = true;
+    assert(launch(true) && !running);
+    install_documents = false;
+    assert(!launch(false));
+    launcher_owner = true;
+    assert(launch(false) && !running);
     puts("nConfig nested Pinyin resident lifetime tests passed");
     return 0;
 }

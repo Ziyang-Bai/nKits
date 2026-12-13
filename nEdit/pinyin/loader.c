@@ -19,3 +19,13 @@ bool pinyin_module_path(char *path, size_t capacity, const char *directory) {
     const char *root = config_documents(get_documents_dir());
     return strcmp(directory, root) && find(path, capacity, root);
 }
+
+bool pinyin_control(const char *directory, PinyinSystemRequest *call) {
+    char path[FILENAME_MAX], argument[64];
+    if (!pinyin_module_path(path, sizeof(path), directory)) return false;
+    call->abi = PINYIN_SYSTEM_ABI;
+    call->size = sizeof(*call);
+    snprintf(argument, sizeof(argument), "--nkits-system-ime=%lx", (unsigned long)(uintptr_t)call);
+    char *args[] = {argument};
+    return nl_exec(path, 1, args) == 0;
+}

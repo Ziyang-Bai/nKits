@@ -171,6 +171,21 @@ static const uint32_t *native_table(void) {
     return (const uint32_t *)table;
 }
 
+/* Ndless saves two SWI return addresses. Leave both available to a program
+   that invokes a second module (Pinyin) or reads through nUSB. */
+ResidentLoader resident_document_loader(void) {
+    const uint32_t *swi = *(const uint32_t *volatile *)0x10000028u;
+    if (!ram_range((uintptr_t)swi, 28 * 4) ||
+        (swi[22] & 0xfffff000u) != 0x059f2000u ||
+        swi[26] != 0x159f2070u || swi[27] != 0xe7920100u) return NULL;
+    uintptr_t literal = (uintptr_t)(swi + 24) + (swi[22] & 0xfff);
+    if (!ram_range(literal, 4)) return NULL;
+    const uint32_t *extensions = *(const uint32_t **)literal;
+    if (!ram_range((uintptr_t)extensions, (__SYSCALLS_LASTEXT + 1) * 4)) return NULL;
+    uintptr_t entry = extensions[e_nl_exec & ~__SYSCALLS_ISEXT];
+    return ram_range(entry, 4) ? (ResidentLoader)entry : NULL;
+}
+
 static bool bind_wake(const uint32_t *entry) {
     if (entry[8] != 0xe1a01004u || entry[9] != 0xe3a00001u) return false;
     uint32_t *outer = branch((uint32_t *)entry + 10);
@@ -606,6 +621,10 @@ static ResidentExplore explorer_access(void) {
         if (requested == RESIDENT_EXPLORE_ROOT) access = requested;
     }
     return access;
+}
+
+bool resident_documents_allowed(void) {
+    return root && explorer_access() == RESIDENT_EXPLORE_DOCUMENTS;
 }
 
 bool resident_explorer(uint32_t id, ResidentExplorer policy, const char **error) {

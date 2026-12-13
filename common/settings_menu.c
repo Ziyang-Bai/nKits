@@ -19,6 +19,25 @@ static const uint16_t eject_caption[][13] = {
     {0x5b89,0x5168,0x5f39,0x51fa,' ','U','S','B',0},
     {0x00c9,'j','e','c','t','e','r',' ','U','S','B',0}
 };
+static const uint16_t launcher_caption[][13] = {
+    {'Q','u','i','c','k',' ','l','a','u','n','c','h',0},
+    {0x5feb,0x6377,0x542f,0x52a8,0x5668,0},
+    {'L','a','n','c','e','u','r',0}
+};
+
+static const struct {
+    unsigned action, id;
+    const char *expected;
+} items[] = {
+    [SETTINGS_THEME] = {3, 0x40, "Build TP Menus"},
+    [SETTINGS_POWER] = {10, 0x41, "TP Mode:"},
+    [SETTINGS_EJECT] = {11, 0x43, "Tablet"},
+    [SETTINGS_LAUNCHER] = {12, 0x42, "Default"}
+};
+
+static unsigned caption_id(SettingsItem item, bool cx2) {
+    return item == SETTINGS_THEME && !cx2 ? 0x3e : items[item].id;
+}
 
 static bool range(uintptr_t p, size_t size) {
     return !(p & 3) && p >= RAM_LO && p < RAM_HI && size <= RAM_HI - p;
@@ -41,8 +60,7 @@ static bool caption_find(SettingsMenu *menu, SettingsItem item, bool cx2) {
         if (entries[i * 2] == SYST) { strings = entries[i * 2 + 1]; break; }
     if (!range(strings, 4)) return false;
     uint32_t count = *(const uint32_t *)strings;
-    unsigned id = item == SETTINGS_THEME ? (cx2 ? 0x40 : 0x3e) :
-                  item == SETTINGS_POWER ? 0x41 : 0x43;
+    unsigned id = caption_id(item, cx2);
     if (count <= id || count > 2000 || !range(strings, (count + 1) * 4)) return false;
     volatile uint32_t *slot = (volatile uint32_t *)strings + 1 + id;
     uintptr_t base = strings + (count + 1) * 4;
@@ -51,36 +69,33 @@ static bool caption_find(SettingsMenu *menu, SettingsItem item, bool cx2) {
     menu->caption_id = id;
     if (item == SETTINGS_THEME && !cx2) return true;
     /* Only borrow the unused factory/debug captions from the TP menu. */
-    const char *expected = item == SETTINGS_THEME ? "Build TP Menus" :
-                           item == SETTINGS_POWER ? "TP Mode:" : "Tablet";
-    if (!wide_equal((const uint16_t *)text, expected)) return false;
+    if (!wide_equal((const uint16_t *)text, items[item].expected)) return false;
     menu->caption_slot = slot;
     menu->caption_old = *slot;
     const uint16_t *caption = item == SETTINGS_THEME ? theme_caption :
-        item == SETTINGS_POWER ? power_caption[ui_language()] : eject_caption[ui_language()];
+        item == SETTINGS_POWER ? power_caption[ui_language()] :
+        item == SETTINGS_EJECT ? eject_caption[ui_language()] : launcher_caption[ui_language()];
     memcpy(menu->caption, caption, sizeof(menu->caption));
     menu->caption_new = ((uint32_t)(uintptr_t)menu->caption - (uint32_t)base) / 2;
     return true;
 }
 
 static bool menu_valid(uint32_t address, uint32_t original, bool cx2, unsigned *count) {
-    if (!range(address, 69 * 4) ||
+    unsigned limit = cx2 ? SETTINGS_LAUNCHER + 1 : SETTINGS_POWER + 1;
+    if (!range(address, (49 + 5 * (limit + 1)) * 4) ||
         memcmp((const void *)(uintptr_t)address, (const void *)(uintptr_t)original, 49 * 4)) return false;
     const uint32_t *rows = (const uint32_t *)(uintptr_t)address + 49;
     unsigned seen = 0;
-    for (unsigned i = 0; i <= 3; ++i, rows += 5) {
+    for (unsigned i = 0; i <= limit; ++i, rows += 5) {
         if (!rows[0] && !rows[1] && !rows[2] && !rows[3] && !rows[4]) {
             *count = i;
             return i || address == original;
         }
-        if (i == 3 || rows[0] != 1 || !rows[2] || rows[4] != SYST) return false;
-        unsigned bit;
-        if (rows[3] == 3 && rows[1] == (cx2 ? 0x40u : 0x3eu)) bit = 1;
-        else if (rows[3] == 10 && rows[1] == 0x41) bit = 2;
-        else if (cx2 && rows[3] == 11 && rows[1] == 0x43) bit = 4;
-        else return false;
-        if (seen & bit) return false;
-        seen |= bit;
+        if (i == limit || rows[0] != 1 || !rows[2] || rows[4] != SYST) return false;
+        unsigned item = 0;
+        while (item < limit && rows[3] != items[item].action) ++item;
+        if (item == limit || rows[1] != caption_id(item, cx2) || (seen & (1u << item))) return false;
+        seen |= 1u << item;
     }
     return false;
 }
@@ -90,7 +105,7 @@ static bool menu_find(SettingsMenu *menu, SettingsItem item) {
     bool cx2 = marker == 0x10429ec0u || marker == 0x1042aee0u;
     if (hwtype() != 1 || is_cm || nl_ndless_rev() < 2022 ||
         (marker != 0x103b18e0u && marker != 0x103b1f80u && !cx2) ||
-        (bool)is_cx2 != cx2 || (item == SETTINGS_EJECT && !cx2)) return false;
+        (bool)is_cx2 != cx2 || (item >= SETTINGS_EJECT && !cx2)) return false;
     const uint32_t commands[] = {1, 2, 4, 5, 6, 7, 8, 9};
     const uint32_t *records = NULL;
     for (const uint32_t *p = (const uint32_t *)0x10a00000u;
@@ -131,15 +146,15 @@ static bool menu_find(SettingsMenu *menu, SettingsItem item) {
 bool settings_menu(SettingsMenu *menu, SettingsItem item, bool enabled,
                    void (*callback)(void *, unsigned, unsigned), const char **error) {
     *error = ui_text("OS Settings menu changed; no hook installed", "系统设置菜单已变更，未安装钩子。", "Menu Réglages modifié ; aucun crochet installé.");
-    if (item != SETTINGS_THEME && item != SETTINGS_POWER && item != SETTINGS_EJECT) return false;
+    if ((unsigned)item >= sizeof(items) / sizeof(*items)) return false;
     if (!menu->slot && !enabled) { *error = NULL; return true; }
     if (!menu->slot && !menu_find(menu, item)) return false;
     if (menu->item != item || (enabled && !callback)) return false;
     unsigned mask = resident_lock(), count;
     uint32_t current = *menu->slot;
     bool ok = menu_valid(current, menu->original, menu->cx2, &count);
-    uint32_t copy[69];
-    unsigned used = 49, action = item == SETTINGS_THEME ? 3 : item == SETTINGS_POWER ? 10 : 11;
+    uint32_t copy[sizeof(menu->menu) / sizeof(menu->menu[0])];
+    unsigned used = 49, action = items[item].action;
     bool found = false;
     if (ok) {
         const uint32_t *source = (const uint32_t *)(uintptr_t)current;

@@ -1,6 +1,5 @@
 #include "app.h"
 #include "resident.h"
-#include "resident_check.h"
 #include "ui.h"
 #include "language.h"
 #include "common/browser.h"
@@ -55,22 +54,6 @@ static void draw_ime(void *ctx, const ImeView *view) {
     frontend->ui->composition = NULL;
 }
 
-/* Ndless saves two SWI return addresses. A reader's stat/open and the
-   USB filesystem's allocator need both, so call the loader directly. */
-static __typeof__(&nl_exec) document_loader(void) {
-    const uint32_t *swi = *(const uint32_t *volatile *)0x10000028u;
-    if (!resident_ram_range((uintptr_t)swi, 28 * 4) ||
-        (swi[22] & 0xfffff000u) != 0x059f2000u ||
-        swi[26] != 0x159f2070u || swi[27] != 0xe7920100u) return NULL;
-    uintptr_t literal = (uintptr_t)(swi + 24) + (swi[22] & 0xfff);
-    if (!resident_ram_range(literal, 4)) return NULL;
-    const uint32_t *extensions = *(const uint32_t **)literal;
-    if (!resident_ram_range((uintptr_t)extensions, (__SYSCALLS_LASTEXT + 1) * 4))
-        return NULL;
-    uintptr_t entry = extensions[e_nl_exec & ~__SYSCALLS_ISEXT];
-    return resident_ram_range(entry, 4) ? (__typeof__(&nl_exec))entry : NULL;
-}
-
 static void launch(App *app, const char *directory, const char *root) {
     static const char *const programs[] = {"nedit.tns", "nhex.tns", "nsee.tns", "nTexts.tns"};
     const char *name = programs[app->menu_selected];
@@ -81,7 +64,7 @@ static void launch(App *app, const char *directory, const char *root) {
         if (!browser_join_path(program, sizeof(program), folders[i], name) ||
             access(program, F_OK)) continue;
         ResidentApi *api = resident_api();
-        __typeof__(&nl_exec) execute = document_loader();
+        ResidentLoader execute = resident_document_loader();
         if (!execute) {
             app_return(app, "Cannot open file");
             return;

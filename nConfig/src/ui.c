@@ -5,6 +5,9 @@
 #include "ime.h"
 #include "save.h"
 #include "power.h"
+#include "documents.h"
+#include "quick.h"
+#include "phrases.h"
 #include "../../common/ui.h"
 #include "../../common/repeat.h"
 #include "../../common/browser.h"
@@ -29,6 +32,7 @@ typedef struct {
     Config config;
     Startup startup;
     bool loaded;
+    unsigned ndless_row, startup_row, tweaks_row, input_row;
 } App;
 
 typedef struct {
@@ -60,6 +64,8 @@ void nconfig_error(const char *error) {
         {"Power off menu was not saved; could not restore the previous menu", "关机菜单设置未保存，且无法恢复原菜单", "Réglage non enregistré ; impossible de rétablir le menu précédent"},
         {"Power off menu removed for this session; settings were not saved", "本次会话已移除关机菜单，但设置未保存", "Entrée retirée pour cette session ; réglage non enregistré"},
         {"Native power off unavailable", "系统关机接口不可用", "Arrêt natif indisponible"},
+        {"Native file browser unsupported", "不支持此系统文件浏览器", "Explorateur de fichiers natif non pris en charge"},
+        {"Native file browser changed; restart calculator", "系统文件浏览器已更改，请重启计算器", "Explorateur de fichiers natif modifié ; redémarrez la calculatrice"},
         {"Install nedit-pinyin.tns beside nConfig or at the documents root", "请将 nedit-pinyin.tns 放在 nConfig 旁或文档根目录", "Placez nedit-pinyin.tns à côté de nConfig ou à la racine des documents"},
         {"Could not load the system Pinyin module", "无法加载系统拼音模块", "Impossible de charger le module Pinyin système"},
         {"Could not locate nConfig's directory", "无法定位 nConfig 目录", "Impossible de trouver le dossier de nConfig"},
@@ -215,9 +221,14 @@ static void choose_config(App *app) {
 }
 
 /* Extra rows remain in the same scrolling list as filesystem entries. */
-static int file_menu(App *app, const char *path, const FileList *list,
+static int file_menu(UiCanvas *canvas, const Startup *startup, const char *path, const FileList *list,
                      const char *const *actions, unsigned count, unsigned *selected, char *focus) {
     size_t total = list->count + count, top = 0;
+    const char *heading = title;
+    if (startup && files_within(path, startup->active))
+        heading = L("Startup: enabled", "启动项：已启用", "Démarrage : activé");
+    else if (startup && files_within(path, startup->disabled))
+        heading = L("Startup: disabled", "启动项：已停用", "Démarrage : désactivé");
     if (focus[0]) {
         *selected = 0;
         for (size_t i = 0; i < list->count; ++i)
@@ -231,24 +242,22 @@ static int file_menu(App *app, const char *path, const FileList *list,
     for (;;) {
         if (*selected < top) top = *selected;
         if (*selected >= top + UI_VISIBLE_ROWS - 1) top = *selected - (UI_VISIBLE_ROWS - 2);
-        ui_canvas_begin(&app->canvas);
-        ui_draw_header(app->canvas.gc, &ui_themes[0],
-            files_within(path, app->startup.active) ? L("Startup: enabled", "启动项：已启用", "Démarrage : activé") :
-            files_within(path, app->startup.disabled) ? L("Startup: disabled", "启动项：已停用", "Démarrage : désactivé") : title);
-        ui_draw_row_text(app->canvas.gc, path, 8, UI_LIST_Y, 304, Regular9, ui_themes[0].muted);
+        ui_canvas_begin(canvas);
+        ui_draw_header(canvas->gc, &ui_themes[0], heading);
+        ui_draw_row_text(canvas->gc, path, 8, UI_LIST_Y, 304, Regular9, ui_themes[0].muted);
         for (size_t row = 0; row < UI_VISIBLE_ROWS - 1 && top + row < total; ++row) {
             size_t index = top + row;
             int y = UI_LIST_Y + UI_ROW_HEIGHT * (int)(row + 1);
-            if (index < count) ui_draw_row(app->canvas.gc, &ui_themes[0], y, actions[index], index == *selected);
+            if (index < count) ui_draw_row(canvas->gc, &ui_themes[0], y, actions[index], index == *selected);
             else {
                 const FileItem *item = &list->items[index - count];
-                ui_draw_file_row(app->canvas.gc, &ui_themes[0], y, item->name,
+                ui_draw_file_row(canvas->gc, &ui_themes[0], y, item->name,
                                  item->is_directory, index == *selected);
             }
         }
-        ui_draw_footer(app->canvas.gc, &ui_themes[0], L("Enter: open/select  Esc: up/back", "Enter 打开/选择  Esc 上级/返回", "Entrée : ouvrir/choisir  Échap : parent/retour"));
-        ui_canvas_end(&app->canvas);
-        lcd_blit(ui_canvas_pixels(&app->canvas), SCR_320x240_565);
+        ui_draw_footer(canvas->gc, &ui_themes[0], L("Enter: open/select  Esc: up/back", "Enter 打开/选择  Esc 上级/返回", "Entrée : ouvrir/choisir  Échap : parent/retour"));
+        ui_canvas_end(canvas);
+        lcd_blit(ui_canvas_pixels(canvas), SCR_320x240_565);
         int key;
         for (unsigned elapsed = 0; ; elapsed = 20) {
             if (isKeyPressed(KEY_NSPIRE_ESC)) key = BACK;
@@ -277,10 +286,10 @@ static void file_parent(char *directory, const char *root, char *focus) {
 
 enum { PICK_FILE, PICK_ANY, PICK_DIRECTORY };
 
-static bool browse(App *app, int mode, char *output) {
+static bool browse(UiCanvas *canvas, const Startup *startup, int mode, char *output) {
     char directory[FILENAME_MAX], focus[FILENAME_MAX] = "";
-    if (!browser_initial_directory(directory, sizeof(directory), app->startup.documents,
-                                   app->startup.documents)) {
+    const char *root = startup ? startup->documents : config_documents(get_documents_dir());
+    if (!root || !browser_initial_directory(directory, sizeof(directory), root, root)) {
         nconfig_error("cannot read directory");
         return false;
     }
@@ -290,11 +299,11 @@ static bool browse(App *app, int mode, char *output) {
         if (!files_list(directory, &list)) { nconfig_error("cannot read directory"); return false; }
         const char *actions[] = {L("Select this directory", "选择此目录", "Choisir ce dossier")};
         unsigned count = mode == PICK_FILE ? 0 : 1;
-        int choice = file_menu(app, directory, &list, actions, count, &selected, focus);
+        int choice = file_menu(canvas, startup, directory, &list, actions, count, &selected, focus);
         bool done = false;
         if (choice < 0) {
-            if (!strcmp(directory, app->startup.documents)) { files_free(&list); return false; }
-            file_parent(directory, app->startup.documents, focus);
+            if (!strcmp(directory, root)) { files_free(&list); return false; }
+            file_parent(directory, root, focus);
         } else if (count && choice == 0) {
             strcpy(output, directory);
             done = true;
@@ -305,7 +314,8 @@ static bool browse(App *app, int mode, char *output) {
             else if (item->is_directory) {
                 if (mode == PICK_ANY) {
                     const char *options[] = {L("Enter directory", "进入目录", "Ouvrir le dossier"), L("Select this directory", "选择此目录", "Choisir ce dossier")};
-                    int action = menu(app, path, options, 2, 0);
+                    int action = ui_menu(canvas, path, options, 2, 0);
+                    wait_no_key_pressed();
                     if (action == 1) { strcpy(output, path); done = true; }
                     else if (action == 0) { strcpy(directory, path); selected = 0; }
                 } else { strcpy(directory, path); selected = 0; }
@@ -314,6 +324,17 @@ static bool browse(App *app, int mode, char *output) {
         files_free(&list);
         if (done) return true;
     }
+}
+
+bool nconfig_pick_file(char *path) {
+    UiCanvas canvas;
+    if (!ui_canvas_open(&canvas)) {
+        message(L("Cannot open file picker.", "无法打开文件选择器。", "Impossible d’ouvrir le sélecteur de fichiers."));
+        return false;
+    }
+    bool picked = browse(&canvas, NULL, PICK_FILE, path);
+    ui_canvas_close(&canvas);
+    return picked;
 }
 
 static bool save_config(App *app) {
@@ -367,7 +388,7 @@ static void edit_config(App *app, const char *existing, bool association) {
         if (choice < 0) goto finish;
         if (choice == 0) {
             char path[FILENAME_MAX];
-            if (!browse(app, PICK_FILE, path)) goto finish;
+            if (!browse(&app->canvas, &app->startup, PICK_FILE, path)) goto finish;
             char *name = strrchr(path, '/');
             name = name ? name + 1 : path;
             size_t size = strlen(name);
@@ -533,6 +554,21 @@ static void config_page(App *app, bool association) {
     }
 }
 
+static void ndless_page(App *app, const char *heading) {
+    const char *items[] = {
+        L("File associations", "文件关联", "Associations de fichiers"),
+        L("All configuration", "全部配置", "Toute la configuration"),
+        L("Choose configuration file", "选择配置文件", "Choisir le fichier de configuration")
+    };
+    for (;;) {
+        int choice = menu(app, heading, items, 3, app->ndless_row);
+        if (choice < 0) return;
+        app->ndless_row = (unsigned)choice;
+        if (choice == 2) choose_config(app);
+        else config_page(app, choice == 0);
+    }
+}
+
 static void startup_result(App *app, FilesResult result, const char *source, const char *destination) {
     refresh_docbrowser(0x1B5A);
     if (result == FILES_FAILED) nconfig_error(app->startup.error);
@@ -570,7 +606,7 @@ static void startup_action(App *app, const char *path, bool active) {
         if (!browser_join_path(destination, sizeof(destination), target, relative)) { nconfig_error("path is too long"); return; }
     } else {
         char directory[FILENAME_MAX];
-        if (!browse(app, PICK_DIRECTORY, directory)) return;
+        if (!browse(&app->canvas, &app->startup, PICK_DIRECTORY, directory)) return;
         const char *name = strrchr(path, '/');
         if (!browser_join_path(destination, sizeof(destination), directory, name ? name + 1 : path)) { nconfig_error("path is too long"); return; }
         snprintf(body, sizeof(body), L("%s\nTo: %s\nFiles: %u\nMove this item? Absolute paths may need updating.", "%s\n目标：%s\n文件数：%u\n移动此项？硬编码绝对路径可能需要修改。", "%s\nVers : %s\nFichiers : %u\nDéplacer cet élément ? Les chemins absolus peuvent nécessiter une mise à jour."), path, destination, (unsigned)count);
@@ -585,7 +621,7 @@ static void startup_action(App *app, const char *path, bool active) {
 
 static void startup_add_ui(App *app, const char *directory) {
     char source[FILENAME_MAX], destination[FILENAME_MAX], body[2 * FILENAME_MAX + 400];
-    if (!browse(app, PICK_ANY, source)) return;
+    if (!browse(&app->canvas, &app->startup, PICK_ANY, source)) return;
     const char *name = strrchr(source, '/');
     if (!browser_join_path(destination, sizeof(destination), directory, name ? name + 1 : source)) { nconfig_error("path is too long"); return; }
     size_t count;
@@ -611,7 +647,7 @@ static void startup_tree(App *app, bool active) {
         if (active) actions[count++] = L("Add here (move file/directory)", "添加到此处（移动文件/目录）", "Ajouter ici (déplacer fichier/dossier)");
         if (strcmp(directory, root)) actions[count++] = L("Current directory actions", "当前目录操作", "Actions du dossier actuel");
         if (!list.count && !count) actions[count++] = L("(empty)", "（空）", "(vide)");
-        int choice = file_menu(app, directory, &list, actions, count, &selected, focus);
+        int choice = file_menu(&app->canvas, &app->startup, directory, &list, actions, count, &selected, focus);
         char path[FILENAME_MAX] = "";
         bool is_directory = false;
         if (choice >= (int)count) {
@@ -633,13 +669,12 @@ static void startup_tree(App *app, bool active) {
     }
 }
 
-static void startup_page(App *app) {
+static void startup_page(App *app, const char *heading) {
     const char *items[] = {L("Enabled items", "活动项（已启用）", "Éléments activés"), L("Disabled items", "停用项（已停用）", "Éléments désactivés")};
-    unsigned selected = 0;
     for (;;) {
-        int choice = menu(app, L("Startup", "启动项", "Démarrage"), items, 2, selected);
+        int choice = menu(app, heading, items, 2, app->startup_row);
         if (choice < 0) return;
-        selected = (unsigned)choice;
+        app->startup_row = (unsigned)choice;
         startup_tree(app, choice == 0);
     }
 }
@@ -699,17 +734,35 @@ static void ime_page(App *app) {
     }
 }
 
-static void save_page(App *app) {
+static void input_page(App *app, const char *heading) {
+    const char *items[] = {
+        L("System Pinyin", "系统拼音", "Pinyin système"),
+        L("Personal phrases", "个人词库", "Expressions personnelles")
+    };
+    for (;;) {
+        int choice = menu(app, heading, items, 2, app->input_row);
+        if (choice < 0) return;
+        app->input_row = (unsigned)choice;
+        if (!choice) ime_page(app);
+        else phrases_menu();
+    }
+}
+
+static int switch_menu(App *app, const char *heading, bool enabled, unsigned selected) {
+    const char *items[] = {
+        enabled ? L("Status: On", "状态：开启", "État : actif") :
+                  L("Status: Off", "状态：关闭", "État : inactif"),
+        enabled ? L("Turn off", "关闭", "Désactiver") : L("Turn on", "开启", "Activer"),
+        L("Back", "返回", "Retour")
+    };
+    return menu(app, heading, items, 3, selected);
+}
+
+static void save_page(App *app, const char *heading) {
     unsigned selected = 0;
     for (;;) {
         bool enabled = save_enabled();
-        const char *items[] = {
-            enabled ? L("Status: On", "状态：开启", "État : actif") :
-                      L("Status: Off", "状态：关闭", "État : inactif"),
-            enabled ? L("Turn off", "关闭", "Désactiver") : L("Turn on", "开启", "Activer"),
-            L("Back", "返回", "Retour")
-        };
-        int choice = menu(app, L("Skip save confirmation", "跳过保存确认", "Ignorer la confirmation"), items, 3, selected);
+        int choice = switch_menu(app, heading, enabled, selected);
         if (choice < 0 || choice == 2) return;
         selected = (unsigned)choice;
         if (choice == 0) {
@@ -733,29 +786,50 @@ static void save_page(App *app) {
     }
 }
 
-static void power_page(App *app) {
+static void switch_page(App *app, const char *heading, bool (*enabled)(void),
+                        bool (*set_enabled)(bool, const char **), const char *(*issue)(void),
+                        const char *description) {
     unsigned selected = 0;
     for (;;) {
-        bool enabled = power_enabled();
-        const char *items[] = {
-            enabled ? L("Status: On", "状态：开启", "État : actif") :
-                      L("Status: Off", "状态：关闭", "État : inactif"),
-            enabled ? L("Turn off", "关闭", "Désactiver") : L("Turn on", "开启", "Activer"),
-            L("Back", "返回", "Retour")
-        };
-        int choice = menu(app, L("Power off in Home settings", "首页设置中的“关机”",
-                                "Éteindre dans les réglages"), items, 3, selected);
+        bool on = enabled();
+        int choice = switch_menu(app, heading, on, selected);
         if (choice < 0 || choice == 2) return;
         selected = (unsigned)choice;
         if (choice == 0) {
-            if (power_issue()) nconfig_error(power_issue());
-            else message(L("Home > Settings > Power off enters system hibernation. With persistent Ndless, save documents first.",
-                           "首页 > 设置 > 关机进入系统休眠关机。使用持久化 Ndless 时，请先保存文档。",
-                           "Accueil > Réglages > Éteindre met en veille prolongée. Enregistrez d'abord avec Ndless persistant."));
+            const char *error = issue ? issue() : NULL;
+            if (error) nconfig_error(error);
+            else message(description);
         } else {
             const char *error;
-            if (!power_set_enabled(!enabled, &error)) nconfig_error(error);
+            if (!set_enabled(!on, &error)) nconfig_error(error);
         }
+    }
+}
+
+static void tweaks_page(App *app, const char *heading) {
+    const char *items[] = {
+        L("Skip save confirmation", "跳过保存确认", "Ignorer la confirmation"),
+        L("Power off in Home settings", "首页设置中的“关机”", "Éteindre dans les réglages"),
+        L("Home quick launcher", "首页快捷启动器", "Lanceur rapide de l’accueil"),
+        L("My Documents enhancements", "我的文档增强", "Outils de Mes classeurs")
+    };
+    for (;;) {
+        int choice = menu(app, heading, items, 4, app->tweaks_row);
+        if (choice < 0) return;
+        app->tweaks_row = (unsigned)choice;
+        if (choice == 0) save_page(app, items[choice]);
+        else if (choice == 1) switch_page(app, items[choice], power_enabled, power_set_enabled, power_issue,
+            L("Home > Settings > Power off enters system hibernation. With persistent Ndless, save documents first.",
+              "首页 > 设置 > 关机进入系统休眠关机。使用持久化 Ndless 时，请先保存文档。",
+              "Accueil > Réglages > Éteindre met en veille prolongée. Enregistrez d'abord avec Ndless persistant."));
+        else if (choice == 2) switch_page(app, items[choice], launcher_enabled, launcher_set_enabled, NULL,
+            L("Adds the quick launcher to Home > Settings. Open favorite programs or recent and pinned files. Press Menu to manage the selected item.",
+              "在首页 > 设置中添加快捷启动器，可打开常用程序、最近打开和固定的文件。按 Menu 管理选中项。",
+              "Ajoute le lanceur rapide à Accueil > Réglages. Ouvrez vos programmes favoris ou les fichiers récents et épinglés. Menu permet de gérer la sélection."));
+        else switch_page(app, items[choice], documents_enabled, documents_set_enabled, NULL,
+            L("My Documents shows full extensions and lets you open, rename or delete non-.tns files. Press Menu or Doc for file tools, or Ctrl+Enter to choose a program just once.",
+              "“我的文档”显示真实扩展名，可打开、重命名或删除非 .tns 文件。按 Menu 或 Doc 使用文件工具，按 Ctrl+Enter 临时选择打开程序。",
+              "Mes classeurs affiche les extensions complètes et permet d’ouvrir, renommer ou supprimer les fichiers hors .tns. Menu ou Doc donne accès aux outils. Ctrl+Enter choisit le programme pour cette ouverture."));
     }
 }
 
@@ -769,15 +843,42 @@ static const char *const help[][3] = {
     {"Config file\tChoose configuration", "选择配置文件\t切换配置", "Fichier config.\tChoisir le fichier"},
     {"Startup\tAdd / disable / restore", "启动项\t添加/停用/恢复", "Démarrage\tAjouter / désactiver / rétablir"},
     {"Startup\tMove out / delete", "启动项\t移出/删除", "Démarrage\tDéplacer / supprimer"},
+    {"System tweaks\tSwitches save at once", "系统微调\t切换后自动保存", "Réglages système\tSauvegarde immédiate"},
+    {"Skip save prompt\tDiscard on close", "跳过保存确认\t关闭时丢弃修改", "Sans confirmation\tFermer et abandonner"},
+    {"Home settings\tPower off / hibernate", "首页设置\t关机/立即休眠", "Réglages d'accueil\tÉteindre / hiberner"},
+    {"Persistent Ndless\tSave before off", "持久化 Ndless\t关机前保存文档", "Ndless persistant\tEnregistrer avant arrêt"},
+    {"ndless/startup\tEnable at boot", "ndless/startup\t开机启用", "ndless/startup\tActiver au démarrage"},
+    {"Home settings\tQuick launcher", "首页设置\t快捷启动器", "Réglages d'accueil\tLanceur rapide"},
+    {"Quick launcher\tAdd a .tns program", "快捷启动器\t添加 .tns 程序", "Lanceur rapide\tAjouter un programme .tns"},
+    {"Enter\tLaunch program", "Enter\t启动程序", "Entrée\tLancer le programme"},
+    {"Menu\tMove / remove favorite", "Menu\t排序/移除常用程序", "Menu\tDéplacer / retirer un favori"},
+    {"My Documents\tFull extensions", "我的文档增强\t显示真实扩展名", "Mes classeurs\tExtensions complètes"},
+    {"Non-.tns files\tOpen / rename / delete", "非 .tns 文件\t打开/改名/删除", "Fichiers hors .tns\tOuvrir / renommer / effacer"},
+    {"Menu / Doc\tFile tools", "Menu / Doc\t文件工具", "Menu / Doc\tOutils de fichiers"},
+    {"Ctrl+Enter\tOpen with (once)", "Ctrl+Enter\t临时选择打开方式", "Ctrl+Enter\tOuvrir avec (une fois)"},
+    {"Search\tName / extension", "文件搜索\t名称/扩展名", "Recherche\tNom / extension"},
+    {"Properties\tPath / size / type", "文件属性\t路径/大小/类型", "Propriétés\tChemin / taille / type"},
+    {"New file\tText / binary", "新建文件\t文本/二进制", "Nouveau fichier\tTexte / binaire"},
+    {"Recent & pinned\tNon-.tns files", "最近与固定\t非 .tns 文件", "Récents et épinglés\tFichiers hors .tns"},
+    {"Menu\tPin / unpin a file", "Menu\t固定/取消固定", "Menu\tÉpingler / détacher"},
     {"System Pinyin\tEnable / disable", "系统拼音\t开启/关闭", "Pinyin système\tActiver / désactiver"},
     {"Flag\tChinese / English", "Flag\t切换中英文", "Flag\tChinois / anglais"},
     {"Pinyin\tAbbreviations / fuzzy pairs", "拼音设置\t简拼/模糊音", "Pinyin\tAbréviations / sons proches"},
     {"Left/Right\tCandidate pages", "左右\t候选翻页", "Gauche/Droite\tPages de candidats"},
     {"1-5/Space/Enter\tSelect candidate", "1-5/Space/Enter\t选字", "1-5/Espace/Entrée\tChoisir un candidat"},
-    {"Skip save prompt\tDiscard on close", "跳过保存确认\t关闭时丢弃修改", "Sans confirmation\tFermer et abandonner"},
-    {"Home settings\tPower off / hibernate", "首页设置\t关机/立即休眠", "Réglages d'accueil\tÉteindre / hiberner"},
-    {"Persistent Ndless\tSave before off", "持久化 Ndless\t关机前保存文档", "Ndless persistant\tEnregistrer avant arrêt"},
-    {"ndless/startup\tEnable at boot", "ndless/startup\t开机启用", "ndless/startup\tActiver au démarrage"},
+    {"Personal phrases\tPinyin + phrase", "个人词库\t添加拼音和短语", "Expressions perso.\tPinyin + expression"},
+    {"Enter on phrase\tMove to top / delete", "选中短语按 Enter\t置顶/删除", "Entrée sur un mot\tPlacer en tête / supprimer"},
+    {"System / nEdit\tShared phrases", "系统拼音与 nEdit\t共享个人词库", "Système / nEdit\tExpressions partagées"},
+    {"Personal phrases\tFirst in candidates", "个人词库\t同码优先显示", "Expressions perso.\tProposées en premier"},
+    {"Shared clipboard\tEnable system Pinyin", "跨程序剪贴板\t先开启系统拼音", "Presse-papiers\tActiver le Pinyin système"},
+    {"nEdit selection\tCtrl+Shift+C or Menu", "nEdit 选中文字\tCtrl+Shift+C 或 Menu", "Sélection nEdit\tCtrl+Shift+C ou Menu"},
+    {"System text field\tCtrl+Shift+V to preview", "系统输入框\tCtrl+Shift+V 预览", "Champ système\tCtrl+Shift+V : aperçu"},
+    {"Chinese mode\tvv then Flag to preview", "中文模式\t输入 vv 再按 Flag 预览", "Mode chinois\tvv puis Flag : aperçu"},
+    {"Enter / Esc\tPaste / cancel", "Enter / Esc\t粘贴/取消", "Entrée / Échap\tColler / annuler"},
+    {"Del\tClear clipboard", "Del\t清空剪贴板", "Suppr\tVider le presse-papiers"},
+    {"Personal phrases\tAdd nEdit selection", "个人词库\t添加 nEdit 选区", "Expressions perso.\tAjouter la sélection nEdit"},
+    {"Pinyin + Tab\tSave phrase", "填写拼音按 Tab\t保存短语", "Pinyin + Tab\tEnregistrer l’expression"},
+    {"Pinyin off / reboot\tClears clipboard", "停用拼音或重启\t清空剪贴板", "Arrêt Pinyin / OS\tVide le presse-papiers"},
 };
 
 int nconfig_run(const char *self) {
@@ -790,28 +891,27 @@ int nconfig_run(const char *self) {
     }
     if (!ui_canvas_open(&app->canvas)) { free(app); return 1; }
     choose_config(app);
-    const char *items[] = {L("File associations", "文件关联", "Associations de fichiers"), L("All configuration", "全部配置", "Toute la configuration"),
-        L("Startup", "启动项", "Démarrage"), L("System Pinyin", "系统拼音", "Pinyin système"),
-        L("Skip save confirmation", "跳过保存确认", "Ignorer la confirmation"),
-        L("Power off in Home settings", "首页设置中的“关机”", "Éteindre dans les réglages"),
-        L("Choose configuration file", "选择配置文件", "Choisir le fichier de configuration"),
-        L("Help", "帮助", "Aide"), L("About", "关于", "À propos"), L("Exit", "退出", "Quitter")};
+    const char *items[] = {
+        L("Ndless configuration", "Ndless 配置", "Configuration Ndless"),
+        L("Startup", "启动项", "Démarrage"),
+        L("System tweaks", "系统微调", "Réglages système"),
+        L("Input methods", "输入法", "Méthodes de saisie"),
+        L("Help", "帮助", "Aide"), L("About", "关于", "À propos"), L("Exit", "退出", "Quitter")
+    };
     unsigned selected = 0;
     for (;;) {
-        int choice = menu(app, title, items, 10, selected);
-        if (choice < 0 || choice == 9) break;
+        int choice = menu(app, title, items, sizeof(items) / sizeof(*items), selected);
+        if (choice < 0 || choice == 6) break;
         selected = (unsigned)choice;
-        if (choice < 2) config_page(app, choice == 0);
-        else if (choice == 2) startup_page(app);
-        else if (choice == 3) ime_page(app);
-        else if (choice == 4) save_page(app);
-        else if (choice == 5) power_page(app);
-        else if (choice == 6) choose_config(app);
+        if (choice == 0) ndless_page(app, items[choice]);
+        else if (choice == 1) startup_page(app, items[choice]);
+        else if (choice == 2) tweaks_page(app, items[choice]);
+        else if (choice == 3) input_page(app, items[choice]);
         else ui_information(title,
-            L("Ndless and native document settings.",
-              "Ndless、启动项与文档设置。",
-              "Réglages Ndless et documents natifs."),
-            help, sizeof(help) / sizeof(*help), "GPL-3.0-or-later", choice == 8);
+            L("Ndless, system tweaks and input methods.",
+              "Ndless 配置、系统微调与输入法。",
+              "Ndless, réglages système et saisie."),
+            help, sizeof(help) / sizeof(*help), "GPL-3.0-or-later", choice == 5);
         wait_no_key_pressed();
     }
     config_free(&app->config);

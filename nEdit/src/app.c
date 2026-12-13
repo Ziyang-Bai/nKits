@@ -3,6 +3,7 @@
 #include "input.h"
 #include "settings.h"
 #include "ime.h"
+#include "nEdit/pinyin/system.h"
 #include "common/editor_symbols.h"
 #include "../../common/error.h"
 
@@ -229,6 +230,36 @@ static void choose_encoding(App *app, bool reopen) {
     set_status(app, "%s: %s", reopen ? L("Reopened", "已重新打开", "Rouvert") : L("Saved", "已保存", "Enregistré"), text_encoding_name(encoding));
 }
 
+static void send_selection(App *app) {
+    size_t start;
+    size_t length = editor_selection(&app->editor, &start);
+    const char *title = L("Session clipboard", "临时剪贴板", "Presse-papiers temporaire");
+    if (!length) {
+        ui_message(title, L("Select text first.", "请先选择文本。", "Sélectionnez du texte."));
+        return;
+    }
+    if (length > PINYIN_CLIPBOARD_BYTES) {
+        ui_message(title, L("Select up to 768 UTF-8 bytes.", "最多选择 768 个 UTF-8 字节。", "Limite : 768 octets UTF-8."));
+        return;
+    }
+    uint8_t *text = NULL;
+    if (!text_buffer_copy(&app->buffer, start, length, &text)) {
+        ui_message(title, buffer_error(&app->buffer));
+        return;
+    }
+    if (memchr(text, 0, length))
+        ui_message(title, L("Selection contains NUL.", "选区含空字符。", "La sélection contient un caractère nul."));
+    else if (!ime_send(settings_directory(), (char *)text, length, ui_language()))
+        ui_message(title, L("Enable system Pinyin in nConfig and install a matching nedit-pinyin.tns.",
+            "请在 nConfig 中启用系统拼音并安装匹配的 nedit-pinyin.tns。",
+            "Activez le pinyin système dans nConfig et installez la version correspondante de nedit-pinyin.tns."));
+    else
+        ui_message(title, L("Sent. In a system text box press Ctrl+Shift+V or type vv then Flag in Chinese mode. Enter: paste, Del: clear, Esc: cancel.",
+            "已发送。在系统文本框按 Ctrl+Shift+V，或在中文模式输入 vv 再按 Flag。Enter 粘贴，Del 清空，Esc 取消。",
+            "Envoyé. Dans un champ système : Ctrl+Maj+V ou, en chinois, vv puis Flag. Entrée : coller, Suppr : vider, Échap : annuler."));
+    free(text);
+}
+
 static void handle_event(App *app, InputEvent event) {
     switch (event.action) {
         case INPUT_LEFT: editor_move(&app->editor, EDIT_MOVE_LEFT); break;
@@ -250,6 +281,10 @@ static void handle_event(App *app, InputEvent event) {
         case INPUT_SELECT_DOCUMENT_HOME: editor_select(&app->editor, EDIT_MOVE_DOCUMENT_HOME); break;
         case INPUT_SELECT_DOCUMENT_END: editor_select(&app->editor, EDIT_MOVE_DOCUMENT_END); break;
         case INPUT_SELECT_ALL: editor_select_all(&app->editor); break;
+        case INPUT_SEND:
+            if (app->pinyin_active) app->send_selection = true;
+            else send_selection(app);
+            break;
         case INPUT_COPY:
         case INPUT_CUT: {
             size_t start;
@@ -341,7 +376,7 @@ static bool ime_commit(void *context, const char *text, size_t length) {
 static bool ime_forward(void *context, InputEvent event) {
     App *app = context;
     handle_event(app, event);
-    return app->file_open && !app->quit && app->pinyin_active;
+    return app->file_open && !app->quit && app->pinyin_active && !app->send_selection;
 }
 
 static void ime_draw(void *context, const ImeView *view) {
@@ -376,6 +411,12 @@ void app_run(App *app) {
             ImeHost host = {NEDIT_IME_ABI, sizeof(host), app,
                             read_event, ime_commit, ime_forward, ime_draw};
             int result = ime_run(settings_directory(), &host);
+            /* Release the editor's dictionary image before loading the control entry. */
+            if (app->send_selection) {
+                app->send_selection = false;
+                send_selection(app);
+                continue;
+            }
             app->pinyin_active = false;
             if (result < 0) {
                 ui_message(L("Pinyin", "拼音", "Pinyin"), L("Could not load nedit-pinyin.tns. Install a matching module beside nEdit or at the documents root.", "无法加载 nedit-pinyin.tns。请将匹配的模块放在 nEdit 同目录或文档根目录。", "Impossible de charger nedit-pinyin.tns. Installez un module compatible à côté de nEdit ou à la racine des documents."));

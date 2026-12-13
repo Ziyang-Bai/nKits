@@ -24,6 +24,7 @@ void *resident_install(uint32_t id, const char *build, void *state, size_t size,
 void *resident_find(uint32_t id, const char *build, size_t size, const char **error);
 /* Explorer policies run before the native opener; denial takes precedence. */
 bool resident_explorer(uint32_t id, ResidentExplorer policy, const char **error);
+bool resident_documents_allowed(void);
 /* Matrix keys use the keyboard model captured at installation. */
 bool resident_key_down(const t_key *key);
 /* Logical RGB565 drawing target during OS callbacks. Buffered displays present
@@ -40,6 +41,8 @@ unsigned resident_lock(void);
 void resident_unlock(unsigned mask);
 /* Direct OS entries for callbacks; extension syscalls remain SDK-only. */
 void *resident_native(unsigned syscall);
+typedef int (*ResidentLoader)(const char *program, int argc, char **argv);
+ResidentLoader resident_document_loader(void);
 /* Enter/Esc presses consumed by the chooser can leave releases for its caller. */
 int resident_save_dialog(char folder[256], char name[256], unsigned *pending_actions);
 /* Button IDs are 1/2; Escape returns 0, independently of button order. */

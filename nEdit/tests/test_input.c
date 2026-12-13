@@ -31,6 +31,9 @@ int main(void) {
     expect(INPUT_SELECT_ALL, 0); expect(INPUT_COPY, 0); expect(INPUT_CUT, 0); expect(INPUT_PASTE, 0);
     expect(INPUT_DOCUMENT_HOME, 0); expect(INPUT_DOCUMENT_END, 0);
     expect(INPUT_PAGE_UP, 0); expect(INPUT_PAGE_DOWN, 0);
+    PLAY({30, &KEY_NSPIRE_CTRL, &KEY_NSPIRE_SHIFT, &KEY_NSPIRE_C}, RELEASE,
+         CHORD(30, CTRL, C), RELEASE, CHORD(30, CTRL, V));
+    expect(INPUT_SEND, 0); expect(INPUT_COPY, 0); expect(INPUT_PASTE, 0);
     PLAY(HOLD(600, ENTER), RELEASE, HOLD(600, TAB), RELEASE, TAP(RET));
     expect(INPUT_NEWLINE, 0); expect(INPUT_TAB, 0); expect(INPUT_NEWLINE, 0);
     puts("PASS nEdit: native keys, modifiers, selection and repeat");

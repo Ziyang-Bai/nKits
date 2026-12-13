@@ -22,6 +22,10 @@ static unsigned begin_count, finish_count, port_count;
 static void *active_port;
 static int clip_x, clip_y, clip_width, clip_height;
 
+const char *ui_text_for(UiLanguage language, const char *english, const char *chinese, const char *french) {
+    return language == UI_CHINESE ? chinese : language == UI_FRENCH ? french : english;
+}
+
 unsigned resident_lock(void) {
     return 0;
 }
@@ -233,6 +237,11 @@ int main(void) {
     string_count = 0;
     ime_ui_draw(&ui, &phrase);
     CHECK(rendered(phrase.candidates[0]) && string_width[3] >= UI_WIDTH - 24);
+    underlay(&ui);
+
+    string_count = 0;
+    ime_ui_clipboard(&ui, "中文 text", UI_CHINESE, 1, 3);
+    CHECK(rendered("中文 text") && rendered("2/3") && !rendered("1") && string_count == 3);
     underlay(&ui);
 
     ImeView empty = {"zzzz", {0}, 0, 0, 0, 0};

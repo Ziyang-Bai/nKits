@@ -76,7 +76,8 @@ bool ime_platform_open(ImePlatform *p, void *context,
         *error = "CX II OS 6.4.0.74 / Ndless r2023 required";
         return false;
     }
-    p->native = native;
+    /* A second control invocation must not leave addresses from its unloaded image. */
+    if (!reopened) p->native = native;
     if (!lost || !native_matches(native)) {
         p->ready = false;
         *error = "Native text input unsupported";

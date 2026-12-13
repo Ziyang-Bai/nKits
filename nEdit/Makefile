@@ -51,7 +51,7 @@ build/common_%.o: ../common/%.c
 	mkdir -p build
 	$(GCC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
-build/pinyin_loader.o: pinyin/loader.c pinyin/loader.h
+build/pinyin_loader.o: pinyin/loader.c pinyin/loader.h pinyin/system.h pinyin/options.h
 	mkdir -p build
 	$(GCC) $(CPPFLAGS) $(CFLAGS) -c $< -o $@
 
@@ -104,7 +104,7 @@ build/test_input: tests/test_input.c tests/libndls.h src/input.c src/input.h ../
 	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -Itests -Isrc -I.. \
 		tests/test_input.c src/input.c ../common/editor_keys.c -o $@
 
-build/test_app: tests/test_app.c tests/libndls.h src/app.c src/editor.c src/text_buffer.c src/encoding.c $(wildcard src/*.h encoding/*) ../common/error.c ../common/error.h ../common/language.h
+build/test_app: tests/test_app.c tests/libndls.h src/app.c src/editor.c src/text_buffer.c src/encoding.c $(wildcard src/*.h encoding/*) pinyin/system.h pinyin/options.h ../common/error.c ../common/error.h ../common/language.h
 	mkdir -p build
 	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -D_FILE_OFFSET_BITS=64 -Wall -Wextra -Werror -Itests -Isrc -I.. \
 		tests/test_app.c src/app.c src/editor.c src/text_buffer.c src/encoding.c ../common/error.c -o $@

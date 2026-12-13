@@ -398,6 +398,7 @@ InputAction ui_show_menu(Ui *ui) {
         {"Delete next character     Ctrl+Del", "删除后一个字　Ctrl+Del", "Effacer le caractère suivant", INPUT_DELETE},
         {"Document start            Ctrl+Up", "文首　Ctrl+上", "Début du document         Ctrl+Haut", INPUT_DOCUMENT_HOME},
         {"Document end              Ctrl+Down", "文尾　Ctrl+下", "Fin du document           Ctrl+Bas", INPUT_DOCUMENT_END},
+        {"Send selection   Ctrl+Shift+C", "发送选区　Ctrl+Shift+C", "Envoyer la sélection  Ctrl+Maj+C", INPUT_SEND},
         {"Settings", "设置", "Réglages", INPUT_SETTINGS},
         {"Reopen with encoding", "按编码重新打开", "Rouvrir avec un encodage", INPUT_REOPEN_ENCODING},
         {"Convert and save encoding", "转换编码并保存", "Convertir et enregistrer", INPUT_SAVE_ENCODING},
@@ -408,8 +409,8 @@ InputAction ui_show_menu(Ui *ui) {
     };
     const char *labels[sizeof(items) / sizeof(items[0])];
     UiCanvas canvas;
-    unsigned selected = 0, index;
-    unsigned count = sizeof(items) / sizeof(items[0]);
+    static unsigned selected;
+    unsigned index, count = sizeof(items) / sizeof(items[0]);
     if (!ui || !ui->initialized) return INPUT_NONE;
     for (index = 0; index < count; ++index)
         labels[index] = L(items[index].label, items[index].chinese, items[index].french);

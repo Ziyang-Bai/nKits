@@ -9,6 +9,8 @@
 #include <stdlib.h>
 #include <string.h>
 #include <setjmp.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 #define CHECK(condition) do { \
     if (!(condition)) { \
@@ -44,6 +46,9 @@ static unsigned choice_count;
 static size_t choice_total;
 static uint32_t seconds;
 static char mode[8];
+static char preview[80];
+static unsigned held_modifiers;
+static char root[] = "/tmp/nedit-ime-XXXXXX";
 static bool mismatch, display_available = true, native_available = true;
 static jmp_buf exit_target;
 static bool expect_exit;
@@ -51,12 +56,16 @@ static int exit_status;
 
 int pinyin_module_main(int argc, char **argv);
 
+bool resident_key_down(const t_key *key) {
+    return (held_modifiers & key->id) != 0;
+}
+
 bool nl_isstartup(void) {
     return false;
 }
 
 const char *get_documents_dir(void) {
-    return "/documents/";
+    return root;
 }
 
 void cfg_open_file(const char *path) {
@@ -201,6 +210,12 @@ void ime_ui_draw(ImeUi *ui, const ImeView *view) {
     ui->visible = true;
 }
 
+void ime_ui_clipboard(ImeUi *ui, const char *line, UiLanguage language, size_t index, size_t pages) {
+    CHECK(language == UI_FRENCH && index < pages && strlen(line) < sizeof(preview));
+    strcpy(preview, line);
+    ui->visible = true;
+}
+
 void ime_ui_hint(ImeUi *ui, bool chinese) {
     if (chinese) ime_ui_hide(ui);
     else {
@@ -214,6 +229,7 @@ void ime_ui_hide(ImeUi *ui) {
     ui->backed = false;
     preedit[0] = '\0';
     mode[0] = '\0';
+    preview[0] = '\0';
 }
 
 void ime_ui_show(ImeUi *ui) {
@@ -696,6 +712,95 @@ static void test_options(void) {
     press(0x96, 27, 0, true);
 }
 
+static void test_phrases(void) {
+    char directory[128], preferences[128], path[128];
+    snprintf(directory, sizeof(directory), "%s/ndless", root);
+    snprintf(preferences, sizeof(preferences), "%s/ndless/nkits", root);
+    snprintf(path, sizeof(path), "%s/ndless/nkits/phrases.cfg", root);
+    CHECK(!mkdir(directory, 0700) && !mkdir(preferences, 0700));
+    reset_document();
+    type_text("nihao", 0, true);
+    CHECK(!strcmp(choices[0], "你好"));
+    FILE *file = fopen(path, "wb");
+    CHECK(file && fputs("nihao\t我的自定义短语\n", file) >= 0 && !fclose(file));
+    control(PINYIN_SYSTEM_PHRASES);
+    CHECK(!preedit[0]);
+    type_text("nihao", 0, true);
+    CHECK(!strcmp(choices[0], "我的自定义短语"));
+    press(0x20, 0x20, 0, true);
+    CHECK(documents[0].length == 7 && documents[0].text[0] == 0x6211);
+    CHECK(!unlink(path) && !rmdir(preferences) && !rmdir(directory));
+    control(PINYIN_SYSTEM_PHRASES);
+    type_text("nihao", 0, true);
+    CHECK(!strcmp(choices[0], "你好"));
+}
+
+static void test_clipboard(void) {
+    char text[] = "0123456789abcde中𐐀\nx";
+    PinyinSystemRequest request = {
+        .abi = PINYIN_SYSTEM_ABI, .size = sizeof(request), .action = PINYIN_SYSTEM_SEND,
+        .clipboard = text, .length = strlen(text), .language = UI_FRENCH
+    };
+    reset_document();
+    press(0xc5, 22, 7, false);
+    CHECK(!module_request(&request) && request.enabled);
+    memset(text, '!', sizeof(text));
+    request.length = PINYIN_CLIPBOARD_BYTES + 1;
+    CHECK(module_request(&request) == -1);
+    press(0xc5, 22, 4, false);
+    editable = false;
+    press(0xc5, 22, 7, false);
+    editable = true;
+    control(PINYIN_SYSTEM_SUSPEND);
+    press(0xc5, 22, 7, false);
+    control(PINYIN_SYSTEM_RESUME);
+    held_modifiers = KEY_NSPIRE_CTRL.id;
+    press(0xc5, 22, 4, false);
+    held_modifiers |= KEY_NSPIRE_SHIFT.id;
+    press(0x42, 'v', 0, true);
+    held_modifiers = 0;
+    CHECK(!strcmp(preview, "0123456789abcde中") && !submissions);
+    press(0x27, 0, 0, true);
+    CHECK(!strcmp(preview, "𐐀 x"));
+    press(0x07, 0, 0, true);
+    CHECK(!strcmp(preview, "0123456789abcde中"));
+    press(0x96, 27, 0, true);
+    CHECK(!pane->visible && !submissions);
+    press(0xc5, 22, 7, true);
+    press(0xc5, 22, 4, false);
+    CHECK(!pane->visible && !submissions);
+    press(0xc5, 22, 7, true);
+    focus(1, 2);
+    press(0x10, 13, 0, false);
+    CHECK(!pane->visible && !submissions);
+    press(0x41, 'v', 0, true);
+    press(0x41, 'v', 0, true);
+    press(0xa7, 0, 0, true);
+    CHECK(!strcmp(preview, "0123456789abcde中"));
+    submit_result = IME_SUBMIT_FAILED;
+    press(0x10, 13, 0, true);
+    CHECK(pane->visible && !insertions);
+    submit_result = IME_SUBMIT_OK;
+    send_event(8, 0x10, 13, 0, true);
+    repeat(0x10, 13, 0);
+    send_event(16, 0x10, 13, 0, true);
+    CHECK(insertions == 1 && documents[1].length == 20 && !pane->visible);
+    CHECK(documents[1].text[15] == 0x4e2d && documents[1].text[16] == 0xd801 &&
+          documents[1].text[17] == 0xdc00 && documents[1].text[18] == '\n');
+    press(0xc5, 22, 7, true);
+    press(0x15, 8, 0, true);
+    press(0xc5, 22, 7, false);
+    CHECK(!pane->visible && insertions == 1);
+    request.length = 3;
+    CHECK(!module_request(&request));
+    control(PINYIN_SYSTEM_DISABLE);
+    CHECK(module_request(&request) == -1);
+    press(0xc5, 22, 7, false);
+    control(PINYIN_SYSTEM_ENABLE);
+    control(PINYIN_SYSTEM_RESUME);
+    press(0xc5, 22, 7, false);
+}
+
 static void test_errors(void) {
     PinyinSystemRequest request = {.abi = PINYIN_SYSTEM_ABI ^ 1, .size = sizeof(request),
                                   .action = PINYIN_SYSTEM_QUERY, .installed = true, .enabled = true};
@@ -731,6 +836,7 @@ static void test_errors(void) {
 
 int main(void) {
     CHECK(atexit(free_state) == 0);
+    CHECK(mkdtemp(root));
     focus(0, 1);
     test_enabled();
     test_submit_retry();
@@ -747,7 +853,10 @@ int main(void) {
     test_disable();
     test_hint();
     test_options();
+    test_phrases();
+    test_clipboard();
     test_errors();
+    CHECK(!rmdir(root));
     puts("system pinyin tests passed");
     return 0;
 }

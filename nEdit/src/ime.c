@@ -9,6 +9,13 @@ bool ime_available(const char *directory) {
     return pinyin_module_path(path, sizeof(path), directory);
 }
 
+bool ime_send(const char *directory, char *text, size_t length, UiLanguage language) {
+    PinyinSystemRequest call = {
+        .action = PINYIN_SYSTEM_SEND, .clipboard = text, .length = length, .language = language
+    };
+    return pinyin_control(directory, &call) && call.enabled;
+}
+
 int ime_run(const char *directory, ImeHost *host) {
     char path[NEDIT_PATH_MAX], argument[64];
     char *args[] = {argument};

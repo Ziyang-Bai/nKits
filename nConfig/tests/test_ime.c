@@ -24,7 +24,9 @@ static char cwd[FILENAME_MAX], app[FILENAME_MAX], shared[FILENAME_MAX], sibling[
 static char preferences[FILENAME_MAX];
 static char loaded[FILENAME_MAX];
 static struct { bool installed, enabled, foreground; PinyinOptions options; } module;
-static unsigned calls[PINYIN_SYSTEM_CONFIGURE + 1], reject_configure;
+static unsigned calls[PINYIN_SYSTEM_READ + 1], reject_configure;
+static PinyinPhrases live;
+static char selection[PINYIN_CLIPBOARD_BYTES + 1];
 static int rejected = -1, editor_result = 1;
 static ImeHost *editor_host;
 
@@ -44,7 +46,7 @@ int nl_exec(const char *path, int argc, char *argv[]) {
     CHECK(sscanf(argv[0], "--nkits-system-ime=%" SCNxPTR, &address) == 1);
     PinyinSystemRequest *call = (PinyinSystemRequest *)address;
     CHECK(call->abi == PINYIN_SYSTEM_ABI && call->size == sizeof(*call));
-    CHECK(call->action <= PINYIN_SYSTEM_CONFIGURE);
+    CHECK(call->action <= PINYIN_SYSTEM_READ);
     ++calls[call->action];
     if (rejected == (int)call->action ||
         (call->action == PINYIN_SYSTEM_CONFIGURE && calls[call->action] == reject_configure)) {
@@ -66,6 +68,19 @@ int nl_exec(const char *path, int argc, char *argv[]) {
         case PINYIN_SYSTEM_QUERY: break;
         case PINYIN_SYSTEM_CONFIGURE:
             if (module.installed) module.options = call->options;
+            break;
+        case PINYIN_SYSTEM_PHRASES:
+            CHECK(module.enabled && pinyin_phrases_load(&live, root));
+            break;
+        case PINYIN_SYSTEM_SEND:
+            if (!module.enabled || call->length >= sizeof(selection)) return -1;
+            memcpy(selection, call->clipboard, call->length);
+            selection[call->length] = 0;
+            break;
+        case PINYIN_SYSTEM_READ:
+            if (!module.enabled || call->length <= strlen(selection)) return -1;
+            strcpy(call->clipboard, selection);
+            call->length = strlen(selection);
             break;
     }
     call->installed = module.installed;
@@ -337,6 +352,52 @@ static void test_load_failure(void) {
     CHECK(ime_init(&error) && ime_enabled() && !ime_issue());
 }
 
+static void test_phrases(void) {
+    PinyinPhrases list;
+    char path[FILENAME_MAX], temporary[FILENAME_MAX], text[64];
+    const char *error;
+    join(path, preferences, PINYIN_PHRASE_FILE);
+    join(temporary, preferences, PINYIN_PHRASE_FILE ".nconfig.tmp");
+    CHECK(pinyin_phrases_load(&list, root) && !list.count);
+    CHECK(ime_send(app, "我的短语", strlen("我的短语"), UI_CHINESE));
+    CHECK(!ime_selection(text, 4));
+    CHECK(ime_selection(text, sizeof(text)) && !strcmp(text, "我的短语"));
+    CHECK(access(path, F_OK) != 0);
+    CHECK(pinyin_phrase_add(&list, (PinyinPhrase){"WDDY", "我的短语"}));
+    CHECK(pinyin_phrase_add(&list, (PinyinPhrase){"wddy", "我的电影"}));
+    CHECK(ime_save_phrases(&list, &error) && !error);
+    CHECK(live.count == 2 && !strcmp(live.items[0].text, "我的电影"));
+    CHECK(pinyin_phrase_add(&list, list.items[1]));
+    CHECK(ime_save_phrases(&list, &error));
+    CHECK(live.count == 2 && !strcmp(live.items[0].text, "我的短语"));
+    pinyin_phrase_remove(&list, 0);
+    write_text(temporary, "recover");
+    CHECK(!ime_save_phrases(&list, &error) && error && live.count == 2);
+    CHECK(unlink(temporary) == 0);
+    CHECK(ime_save_phrases(&list, &error) && live.count == 1);
+    CHECK(pinyin_phrases_load(&list, root) && list.count == 1);
+    CHECK(!strcmp(list.items[0].text, "我的电影") && !strcmp(list.items[0].key, "wddy"));
+    rejected = PINYIN_SYSTEM_PHRASES;
+    CHECK(pinyin_phrase_add(&list, (PinyinPhrase){"x", "测试"}));
+    CHECK(!ime_save_phrases(&list, &error) && strstr(error, "saved"));
+    CHECK(pinyin_phrases_load(&list, root) && list.count == 2 && live.count == 1);
+    rejected = -1;
+    pinyin_phrase_remove(&list, 0);
+    CHECK(ime_set_enabled(false, &error));
+    unsigned reloads = calls[PINYIN_SYSTEM_PHRASES];
+    pinyin_phrase_remove(&list, 0);
+    CHECK(ime_save_phrases(&list, &error) && calls[PINYIN_SYSTEM_PHRASES] == reloads);
+    CHECK(pinyin_phrases_load(&list, root) && !list.count);
+    CHECK(!ime_send(app, "text", 4, UI_ENGLISH));
+    write_text(path, "hi\t你好\r\nHI\t你好\nhi\t# = 1");
+    CHECK(pinyin_phrases_load(&list, root) && list.count == 2);
+    CHECK(!strcmp(list.items[1].text, "# = 1"));
+    write_text(path, "hi\t你好\ninvalid row");
+    CHECK(!pinyin_phrases_load(&list, root) && !list.count);
+    CHECK(unlink(path) == 0);
+    CHECK(ime_set_enabled(true, &error));
+}
+
 static void test_shared_file(void) {
     const char *error;
     ImeHost host = {0};
@@ -378,6 +439,7 @@ int main(void) {
     test_options_failure();
     test_save_failure();
     test_load_failure();
+    test_phrases();
     test_shared_file();
     puts("nConfig shared IME tests passed");
     return 0;

@@ -11,12 +11,12 @@ HOST_CC ?= cc
 PYTHON ?= python3
 
 TARGET := nedit-pinyin
-SOURCES := main.c engine.c options.c argument.c system/ime.c system/ime_platform.c system/ime_ui.c
+SOURCES := main.c engine.c options.c phrases.c argument.c system/ime.c system/ime_platform.c system/ime_ui.c
 OBJECTS := $(addprefix build/,$(SOURCES:.c=.o)) build/system/ime_gate.o \
 	build/common/ui.o build/common/draw.o build/common/browser.o build/common/resident.o \
 	build/common/resident_gate.o build/common/explorer.o build/common/explorer_gate.o \
 	build/common/config_path.o
-HEADERS := engine.h options.h system.h ../src/ime.h ../src/input.h
+HEADERS := engine.h options.h phrases.h system.h ../src/ime.h ../src/input.h ../src/utf8.h ../../common/language.h
 CPPFLAGS := -DNKITS_VERSION='"$(VERSION)"' -DNKITS_COMMIT='"$(COMMIT)"' \
 	-DNKITS_STAGE='"$(STAGE)"'
 CFLAGS := -std=gnu99 -Wall -Wextra -marm -ffunction-sections -fdata-sections \
@@ -85,20 +85,20 @@ build/host_main.o: main.c $(HEADERS) tests/libndls.h ../../common/browser.h ../.
 	$(HOST_CC) $(CPPFLAGS) -std=c99 -Wall -Wextra -Werror -Itests -I../.. \
 		-Dmain=pinyin_module_main -D_exit=pinyin_module_exit -c main.c -o $@
 
-build/test_pinyin: tests/test_pinyin.c engine.c options.c argument.c $(HEADERS) build/dictionary.inc build/host_main.o ../../common/browser.c ../../common/browser.h ../../common/config_path.c ../../common/config_path.h Makefile
+build/test_pinyin: tests/test_pinyin.c engine.c options.c phrases.c argument.c $(HEADERS) build/dictionary.inc build/host_main.o ../../common/browser.c ../../common/browser.h ../../common/config_path.c ../../common/config_path.h Makefile
 	mkdir -p build
 	$(HOST_CC) $(CPPFLAGS) -std=c99 -O2 -Wall -Wextra -Werror -I. -Ibuild \
-		tests/test_pinyin.c engine.c options.c argument.c ../../common/browser.c ../../common/config_path.c build/host_main.o -o $@
+		tests/test_pinyin.c engine.c options.c phrases.c argument.c ../../common/browser.c ../../common/config_path.c build/host_main.o -o $@
 
 build/test_system: tests/test_system.c system/ime.c system/ime_platform.h system/ime_ui.h \
-		$(HEADERS) engine.c options.c argument.c build/dictionary.inc build/host_main.o \
+		$(HEADERS) engine.c options.c phrases.c argument.c build/dictionary.inc build/host_main.o \
 		../../common/draw.c ../../common/draw.h ../../common/ui.h ../../common/information.h ../../common/resident.h \
 		../../common/browser.c ../../common/browser.h \
 		../../common/config_path.c ../../common/config_path.h \
 		../../common/tests/canvas/ngc.h tests/system/libndls.h tests/system/resident_build.h Makefile
 	mkdir -p build
 	$(HOST_CC) $(CPPFLAGS) $(HOST_FLAGS) -Itests/system -I../../common/tests/canvas -Ibuild \
-		tests/test_system.c system/ime.c ../../common/draw.c ../../common/browser.c ../../common/config_path.c engine.c options.c argument.c \
+		tests/test_system.c system/ime.c ../../common/draw.c ../../common/browser.c ../../common/config_path.c engine.c options.c phrases.c argument.c \
 		build/host_main.o -Wl,--gc-sections -o $@
 
 build/test_system_ui: tests/test_system_ui.c system/ime_ui.c system/ime_ui.h \

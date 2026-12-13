@@ -47,7 +47,12 @@ static void power_action(void *state, unsigned command, unsigned value) {
 static void eject_action(void *state, unsigned command, unsigned value) {
     *(unsigned *)state = command ^ value;
 }
-static void (*const actions[])(void *, unsigned, unsigned) = {theme_action, power_action, eject_action};
+static void launcher_action(void *state, unsigned command, unsigned value) {
+    *(unsigned *)state = command | value;
+}
+static void (*const actions[])(void *, unsigned, unsigned) = {
+    theme_action, power_action, eject_action, launcher_action
+};
 
 static void text(uint16_t *destination, const char *source) {
     while (*source) *destination++ = (unsigned char)*source++;
@@ -58,8 +63,8 @@ static void fixture(uint32_t marker) {
     memset((void *)0x10000000u, 0, 0x4000);
     memset((void *)0x10100000u, 0, 0x20000);
     memset((void *)0x10801000u, 0, 512);
-    memset((void *)ORIGINAL, 0, 69 * 4);
-    memset((void *)0x12000000u, 0, 3 * sizeof(SettingsMenu));
+    memset((void *)ORIGINAL, 0, 74 * 4);
+    memset((void *)0x12000000u, 0, 4 * sizeof(SettingsMenu));
     *(uint32_t *)0x10000020u = marker;
     is_cx2 = marker == 0x10429ec0u || marker == 0x1042aee0u;
     is_cm = 0;
@@ -99,6 +104,7 @@ static void fixture(uint32_t marker) {
     text(base + 0x3e * 32, "Theme Editor");
     text(base + 0x40 * 32, "Build TP Menus");
     text(base + 0x41 * 32, "TP Mode:");
+    text(base + 0x42 * 32, "Default");
     text(base + 0x43 * 32, "Tablet");
     memcpy(captions, strings + 1, sizeof(captions));
 }
@@ -108,20 +114,23 @@ static void verify(bool theme, bool power) {
     assert(!memcmp(menu, native, 49 * 4));
     assert(!memcmp((const void *)ORIGINAL, native, sizeof(native)));
     bool eject = owners[SETTINGS_EJECT].enabled;
-    unsigned count = (unsigned)theme + (unsigned)power + (unsigned)eject, seen = 0;
+    bool launcher = owners[SETTINGS_LAUNCHER].enabled;
+    unsigned count = (unsigned)theme + (unsigned)power + (unsigned)eject + (unsigned)launcher, seen = 0;
+    const bool enabled[] = {theme, power, eject, launcher};
+    const unsigned ids[] = {is_cx2 ? 0x40u : 0x3eu, 0x41, 0x43, 0x42};
     for (unsigned i = 0; i < count; ++i) {
         const uint32_t *row = menu + 49 + i * 5;
-        unsigned item = row[3] == 3 ? SETTINGS_THEME : row[3] == 10 ? SETTINGS_POWER : SETTINGS_EJECT;
-        assert(row[3] == (item == SETTINGS_THEME ? 3u : item == SETTINGS_POWER ? 10u : 11u));
-        assert(item == SETTINGS_THEME ? theme : item == SETTINGS_POWER ? power : eject);
+        assert(row[3] == 3 || (row[3] >= 10 && row[3] <= 12));
+        unsigned item = row[3] == 3 ? SETTINGS_THEME : row[3] - 9;
+        assert(enabled[item]);
         assert(!(seen & (1u << item)));
         seen |= 1u << item;
         assert(row[0] == 1 && row[4] == SYST);
-        assert(row[1] == (item == SETTINGS_THEME ? (is_cx2 ? 0x40u : 0x3eu) :
-                          item == SETTINGS_POWER ? 0x41u : 0x43u));
+        assert(row[1] == ids[item]);
         assert(row[2] == (uint32_t)(uintptr_t)actions[item]);
     }
-    assert(seen == ((unsigned)theme | ((unsigned)power << 1) | ((unsigned)eject << 2)));
+    assert(seen == ((unsigned)theme | ((unsigned)power << 1) | ((unsigned)eject << 2) |
+                    ((unsigned)launcher << 3)));
     const uint32_t *end = menu + 49 + count * 5;
     for (unsigned i = 0; i < 5; ++i) assert(!end[i]);
     if (!count) assert(*slot == ORIGINAL);
@@ -130,6 +139,7 @@ static void verify(bool theme, bool power) {
         if (theme && is_cx2 && i == 0x40) expected = owners[SETTINGS_THEME].caption_new;
         if (power && i == 0x41) expected = owners[SETTINGS_POWER].caption_new;
         if (eject && i == 0x43) expected = owners[SETTINGS_EJECT].caption_new;
+        if (launcher && i == 0x42) expected = owners[SETTINGS_LAUNCHER].caption_new;
         assert(((uint32_t *)STRINGS)[1 + i] == expected);
     }
     if (theme && is_cx2) {
@@ -207,6 +217,46 @@ static void eject_menu(void) {
     toggle(SETTINGS_POWER, false, true, false);
     toggle(SETTINGS_THEME, false, false, false);
     toggle(SETTINGS_EJECT, false, false, false);
+}
+
+static void launcher_menu(void) {
+    const char *error;
+    fixture(0x103b1f80u);
+    assert(!settings_menu(owners + SETTINGS_LAUNCHER, SETTINGS_LAUNCHER, true, launcher_action, &error));
+    assert(error && *slot == ORIGINAL);
+    const uint16_t expected[][13] = {
+        {'Q','u','i','c','k',' ','l','a','u','n','c','h',0},
+        {0x5feb,0x6377,0x542f,0x52a8,0x5668,0},
+        {'L','a','n','c','e','u','r',0}
+    };
+    for (unsigned i = 0; i < 3; ++i) {
+        fixture(i ? 0x1042aee0u : 0x10429ec0u);
+        language = (UiLanguage)i;
+        toggle(SETTINGS_THEME, true, true, false);
+        toggle(SETTINGS_EJECT, true, true, false);
+        toggle(SETTINGS_POWER, true, true, true);
+        uint32_t *caption = (uint32_t *)STRINGS + 1 + 0x42, current = *slot;
+        *caption = 0;
+        assert(!settings_menu(owners + SETTINGS_LAUNCHER, SETTINGS_LAUNCHER, true, launcher_action, &error));
+        assert(error && *slot == current && !*caption);
+        *caption = captions[0x42];
+        toggle(SETTINGS_LAUNCHER, true, true, true);
+        assert(!memcmp(owners[SETTINGS_LAUNCHER].caption, expected[i], sizeof(expected[i])));
+        toggle(SETTINGS_POWER, false, true, false);
+        toggle(SETTINGS_POWER, true, true, true);
+        toggle(SETTINGS_LAUNCHER, false, true, true);
+        toggle(SETTINGS_EJECT, false, true, true);
+        toggle(SETTINGS_THEME, false, false, true);
+        toggle(SETTINGS_POWER, false, false, false);
+        toggle(SETTINGS_LAUNCHER, true, false, false);
+        toggle(SETTINGS_POWER, true, false, true);
+        toggle(SETTINGS_EJECT, true, false, true);
+        toggle(SETTINGS_THEME, true, true, true);
+        toggle(SETTINGS_POWER, false, true, false);
+        toggle(SETTINGS_THEME, false, false, false);
+        toggle(SETTINGS_EJECT, false, false, false);
+        toggle(SETTINGS_LAUNCHER, false, false, false);
+    }
 }
 
 static void caption_changes(void) {
@@ -299,6 +349,7 @@ int main(void) {
     foreign_table();
     caption_changes();
     eject_menu();
+    launcher_menu();
 #ifdef _WIN32
     assert(VirtualFree(ram, 0, MEM_RELEASE));
 #else

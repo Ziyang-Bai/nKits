@@ -122,6 +122,53 @@ static void test_dictionary(void) {
     require(last.count == 0, "lookup length limit");
 }
 
+static void test_personal(void) {
+    ImeView view;
+    PinyinOptions fuzzy = {false, PINYIN_FUZZY_N_L};
+    pinyin_lookup("ni", 0, &fuzzy, &view);
+    size_t original = view.total;
+    require(!pinyin_phrase_add(&pinyin_phrases, (PinyinPhrase){"a!", "text"}) &&
+        !pinyin_phrase_add(&pinyin_phrases, (PinyinPhrase){"b", "x\ny"}) &&
+        !pinyin_phrase_add(&pinyin_phrases, (PinyinPhrase){"c", "\xc0\xaf"}),
+        "invalid personal phrase");
+    const char *words[] = {"你", "里", "nKits", "一", "二", "三", "四", "五"};
+    for (unsigned i = 0; i < sizeof(words) / sizeof(*words); ++i) {
+        PinyinPhrase phrase = {"Ni", ""};
+        strcpy(phrase.text, words[i]);
+        require(pinyin_phrase_add(&pinyin_phrases, phrase), "add personal phrase");
+    }
+    require(pinyin_phrase_add(&pinyin_phrases, (PinyinPhrase){"ni", "你"}), "pin existing phrase");
+    size_t seen = 0, ni = 0, li = 0;
+    for (size_t page = 0; ; ++page) {
+        pinyin_lookup("NI", page, &fuzzy, &view);
+        require(view.total == original + 6 && page == view.page, "personal page totals");
+        if (!page) require(!strcmp(view.candidates[0], "你") && !strcmp(view.candidates[1], "五"),
+            "personal order");
+        for (unsigned i = 0; i < view.count; ++i) {
+            ni += !strcmp(view.candidates[i], "你");
+            li += !strcmp(view.candidates[i], "里");
+        }
+        seen += view.count;
+        if (seen >= view.total) break;
+        require(view.count == NEDIT_IME_CANDIDATES, "no holes");
+    }
+    require(seen == view.total && ni == 1 && li == 1, "deduplicate exact and fuzzy matches");
+    pinyin_phrase_remove(&pinyin_phrases, 0);
+    pinyin_lookup("ni", 0, &fuzzy, &view);
+    require(!strcmp(view.candidates[0], "五") && view.total == original + 6, "live ranking");
+    pinyin_phrases.count = 0;
+    pinyin_lookup("ni", 0, &fuzzy, &view);
+    require(!strcmp(view.candidates[0], "你") && view.total == original, "restore built-in order");
+    require(pinyin_phrase_add(&pinyin_phrases, (PinyinPhrase){"zzzzzz", "个人词库"}), "add alias");
+    pinyin_lookup("zzzzzz", (size_t)-1, &defaults, &view);
+    require(view.total == 1 && !view.page && !strcmp(view.candidates[0], "个人词库"), "personal alias");
+    require(pinyin_phrase_add(&pinyin_phrases, (PinyinPhrase){"nihaonihaonihao", "自定义"}),
+        "add phrase beside a composed candidate");
+    pinyin_lookup("nihaonihaonihao", 0, &defaults, &view);
+    require(view.total == 2 && !strcmp(view.candidates[1], "你好你好你好"), "keep composed candidate");
+    pinyin_phrases.count = 0;
+}
+
 static int compare_text(const void *a, const void *b) {
     return strcmp(*(const char *const *)a, *(const char *const *)b);
 }
@@ -806,6 +853,7 @@ static void test_argument(void) {
 
 int main(void) {
     test_dictionary();
+    test_personal();
     test_matching();
     test_option_events();
     test_composition();

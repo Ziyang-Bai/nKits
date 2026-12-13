@@ -2,12 +2,14 @@
 #define NEDIT_PINYIN_SYSTEM_H
 
 #include "options.h"
+#include "../../common/language.h"
 
 #include <stdbool.h>
 #include <stddef.h>
 #include <stdint.h>
 
-#define PINYIN_SYSTEM_ABI 0x4e495332u
+#define PINYIN_SYSTEM_ABI 0x4e495333u
+#define PINYIN_CLIPBOARD_BYTES 768u
 
 typedef enum {
     PINYIN_SYSTEM_QUERY,
@@ -15,7 +17,10 @@ typedef enum {
     PINYIN_SYSTEM_RESUME,
     PINYIN_SYSTEM_ENABLE,
     PINYIN_SYSTEM_DISABLE,
-    PINYIN_SYSTEM_CONFIGURE
+    PINYIN_SYSTEM_CONFIGURE,
+    PINYIN_SYSTEM_PHRASES,
+    PINYIN_SYSTEM_SEND,
+    PINYIN_SYSTEM_READ
 } PinyinSystemAction;
 
 typedef struct {
@@ -24,6 +29,9 @@ typedef struct {
     PinyinSystemAction action;
     bool installed, enabled;
     PinyinOptions options;
+    char *clipboard;
+    size_t length;
+    UiLanguage language;
     char error[160];
 } PinyinSystemRequest;
 

@@ -3,8 +3,8 @@
 
 #include "../src/ime.h"
 #include "options.h"
+#include "phrases.h"
 
-#define PINYIN_MAX_LETTERS 31u
 #define PINYIN_PREEDIT_SIZE (PINYIN_MAX_LETTERS * 2u + 1u)
 
 typedef struct {
@@ -39,6 +39,8 @@ typedef enum {
 } PinyinResult;
 
 typedef bool (*PinyinCommit)(void *context, const char *text, size_t length);
+
+extern PinyinPhrases pinyin_phrases;
 
 void pinyin_reset(PinyinState *state);
 void pinyin_view(PinyinState *state, const PinyinOptions *options, ImeView *view);

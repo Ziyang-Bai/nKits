@@ -1,5 +1,6 @@
 #include "ime.h"
 #include "config.h"
+#include "files.h"
 #include "common/browser.h"
 #include "common/config_path.h"
 #include "nEdit/pinyin/loader.h"
@@ -7,6 +8,7 @@
 
 #include <libndls.h>
 #include <stdio.h>
+#include <stdlib.h>
 #include <string.h>
 #include <unistd.h>
 
@@ -21,18 +23,12 @@ static bool fail(const char *message, const char **error) {
 }
 
 static bool request(PinyinSystemAction action, const char **error) {
-    char path[FILENAME_MAX], argument[64];
-    if (!pinyin_module_path(path, sizeof(path), directory))
-        return fail("Install nedit-pinyin.tns beside nConfig or at the documents root", error);
-    PinyinSystemRequest call = {0};
-    call.abi = PINYIN_SYSTEM_ABI;
-    call.size = sizeof(call);
-    call.action = action;
-    call.options = options;
-    snprintf(argument, sizeof(argument), "--nkits-system-ime=%lx", (unsigned long)(uintptr_t)&call);
-    char *args[] = {argument};
-    if (nl_exec(path, 1, args) != 0)
+    PinyinSystemRequest call = {.action = action, .options = options};
+    if (!pinyin_control(directory, &call)) {
+        if (!call.abi)
+            return fail("Install nedit-pinyin.tns beside nConfig or at the documents root", error);
         return fail(call.error[0] ? call.error : "Could not load the system Pinyin module", error);
+    }
     installed = call.installed;
     enabled = call.enabled;
     if (installed) options = call.options;
@@ -179,6 +175,36 @@ bool ime_set_options(PinyinOptions value, const char **error) {
     snprintf(last_error, sizeof(last_error), "Pinyin settings were not saved: %.300s", detail);
     *error = last_error;
     return false;
+}
+
+bool ime_selection(char *text, size_t capacity) {
+    PinyinSystemRequest call = {
+        .action = PINYIN_SYSTEM_READ, .clipboard = text, .length = capacity
+    };
+    return enabled && pinyin_control(directory, &call) && call.enabled && call.length;
+}
+
+bool ime_save_phrases(const PinyinPhrases *list, const char **error) {
+    char path[FILENAME_MAX];
+    *error = NULL;
+    if (!config_path(path, sizeof(path), config_documents(get_documents_dir()), PINYIN_PHRASE_FILE, NULL))
+        return fail("Could not prepare the personal phrase file", error);
+    size_t size = 0;
+    for (unsigned i = 0; i < list->count; ++i)
+        size += strlen(list->items[i].key) + strlen(list->items[i].text) + 2;
+    char *data = malloc(size + 1);
+    if (!data) return fail("Not enough memory", error);
+    char *p = data;
+    for (unsigned i = 0; i < list->count; ++i) {
+        const PinyinPhrase *phrase = &list->items[i];
+        p += sprintf(p, "%s\t%s\n", phrase->key, phrase->text);
+    }
+    bool saved = files_save(path, data, size, last_error, sizeof(last_error));
+    free(data);
+    if (!saved) return fail(last_error, error);
+    if (enabled && !request(PINYIN_SYSTEM_PHRASES, error))
+        return fail("Personal phrases saved; live reload failed", error);
+    return true;
 }
 
 void ime_foreground(bool foreground) {

@@ -25,6 +25,7 @@ typedef struct ImeUi {
 bool ime_ui_open(ImeUi *ui);
 void ime_ui_close(ImeUi *ui);
 void ime_ui_draw(ImeUi *ui, const ImeView *view);
+void ime_ui_clipboard(ImeUi *ui, const char *line, UiLanguage language, size_t page, size_t pages);
 void ime_ui_hint(ImeUi *ui, bool chinese);
 void ime_ui_hide(ImeUi *ui);
 void ime_ui_show(ImeUi *ui);

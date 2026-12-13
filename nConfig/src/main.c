@@ -2,6 +2,8 @@
 #include "ime.h"
 #include "save.h"
 #include "power.h"
+#include "documents.h"
+#include "quick.h"
 #include "../../common/language.h"
 #include "../../common/browser.h"
 
@@ -35,10 +37,18 @@ int main(int argc, char **argv) {
         if (startup) status = 1;
         else nconfig_error(error);
     }
+    if (!documents_init(&error)) {
+        if (startup) status = 1;
+        else nconfig_error(error);
+    }
+    if (!launcher_init(&error)) {
+        if (startup) status = 1;
+        else nconfig_error(error);
+    }
     if (!startup) status = nconfig_run(self);
     if (!startup) wait_no_key_pressed();
     ime_foreground(false);
-    if (save_retained() || power_retained()) {
+    if (save_retained() || power_retained() || documents_retained() || launcher_retained()) {
         nl_set_resident();
         _exit(status);
     }
