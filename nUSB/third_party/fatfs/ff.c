@@ -5110,6 +5110,17 @@ FRESULT f_getfree (
 	FATFS** fatfs		/* Pointer to a pointer to return corresponding filesystem object */
 )
 {
+	return f_getfree_until(path, nclst, fatfs, 0);
+}
+
+
+FRESULT f_getfree_until (
+	const TCHAR* path,
+	DWORD* nclst,
+	FATFS** fatfs,
+	DWORD needed		/* nUSB: zero requests an exact count */
+)
+{
 	FRESULT res;
 	FATFS *fs;
 	DWORD nfree, clst, stat;
@@ -5152,6 +5163,7 @@ FRESULT f_getfree (
 					i = 0;						/* Offset in the sector */
 					do {	/* Counts numbuer of clear bits (free clusters) in the bitmap */
 						if (i == 0) {	/* New sector? */
+							if (needed && nfree >= needed) break;
 							res = move_window(fs, sect++);
 							if (res != FR_OK) break;
 						}
@@ -5169,6 +5181,7 @@ FRESULT f_getfree (
 					i = 0;					/* Offset in the sector */
 					do {	/* Counts numbuer of entries with zero in the FAT */
 						if (i == 0) {	/* New sector? */
+							if (needed && nfree >= needed) break;
 							res = move_window(fs, sect++);
 							if (res != FR_OK) break;
 						}
@@ -5185,8 +5198,10 @@ FRESULT f_getfree (
 			}
 			if (res == FR_OK) {		/* Update parameters if succeeded */
 				*nclst = nfree;			/* Return the free clusters */
-				fs->free_clst = nfree;	/* Now free cluster count is valid */
-				fs->fsi_flag |= 1;		/* FAT32/exfAT : Allocation information is to be updated */
+				if (!needed || nfree < needed) {	/* Only a complete count can be cached */
+					fs->free_clst = nfree;
+					fs->fsi_flag |= 1;
+				}
 			}
 		}
 	}

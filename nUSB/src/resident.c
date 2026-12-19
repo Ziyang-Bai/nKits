@@ -3,8 +3,8 @@
 #include "resident_internal.h"
 #include "resident_build.h"
 #include "native_fs.h"
-#ifndef NUSB_DIAGNOSTIC
 #include "common/resident.h"
+#ifndef NUSB_DIAGNOSTIC
 #include "common/settings_menu.h"
 #include "common/language.h"
 #include "common/draw.h"
@@ -15,8 +15,6 @@
 
 extern uint32_t resident_gate_words[5];
 extern uint32_t resident_trampoline[4];
-extern int resident_publish(volatile uint32_t *entry, uint32_t *gate,
-                            uint32_t first, uint32_t second);
 
 static ResidentApi api;
 static ResidentApi *active;

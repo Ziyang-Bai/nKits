@@ -711,6 +711,21 @@ static void test_space(void) {
     close_image();
 }
 
+static void test_space_preflight(const char *name) {
+    uint64_t total, available;
+    copy_image(name, 512);
+    uint64_t before = disk.sectors_read;
+    CHECK(fs_check_space(12) == FS_OK);
+    CHECK(disk.sectors_read - before <= 1);
+    CHECK(fs_space(&total, &available) == FS_OK && available > total / 2);
+    fs_unmount();
+    CHECK(fs_mount(&disk.device) == FS_OK);
+    CHECK(fs_check_space(available) == FS_OK);
+    CHECK(fs_check_space(available + 1) == FS_NO_SPACE);
+    CHECK(!disk.writes);
+    close_image();
+}
+
 static void test_disk_full(const char *name) {
     static unsigned char buf[65536];
     FsFile *file;
@@ -940,6 +955,8 @@ int main(int argc, char **argv) {
     test_write_failures();
     test_write_generation();
     test_space();
+    test_space_preflight("fat32-sfd.img");
+    test_space_preflight("exfat-sfd.img");
     test_usage("fat32-sfd.img", false);
     test_usage("exfat-sfd.img", true);
     test_disk_full("fat32-sfd.img");

@@ -605,12 +605,15 @@ void fileops_step(FileJob *job) {
             }
             break;
         case JOB_SPACE: {
-            uint64_t total, available;
-            StorageLocation parent = job->status.destination;
-            storage_parent(&parent); failure = job->status.destination.path;
-            result = storage_space(&parent, &total, &available);
-            if (result == FS_OK && job->status.bytes_total - job->file_done > available)
-                result = FS_NO_SPACE;
+            uint64_t needed = job->status.bytes_total - job->file_done;
+            failure = job->status.destination.path;
+            if (job->status.destination.kind == STORAGE_USB) {
+                result = fs_check_space(needed);
+            } else {
+                uint64_t total, available;
+                result = storage_space(&job->status.destination, &total, &available);
+                if (result == FS_OK && needed > available) result = FS_NO_SPACE;
+            }
             job->step = job->status.items_total > 1 ? JOB_VISIT :
                         job->resumed ? JOB_VERIFY_SOURCE : JOB_TEMP;
             break;

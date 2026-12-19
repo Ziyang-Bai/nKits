@@ -3,6 +3,7 @@
 #include "fs.h"
 #include "native_namespace.h"
 #include "resident_check.h"
+#include "common/resident.h"
 
 #include <libndls.h>
 #include <stddef.h>
@@ -10,9 +11,6 @@
 #include <string.h>
 #include <strings.h>
 #include <sys/stat.h>
-
-extern int resident_publish(volatile uint32_t *entry, uint32_t *gate,
-                            uint32_t first, uint32_t second);
 
 #define USB_PREFIX "A:\\documents\\USB"
 #define USB_PREFIX_LEN (sizeof(USB_PREFIX) - 1)

@@ -15,16 +15,29 @@
 typedef struct {
     App *app;
     Ui *ui;
+    uint16_t polled, drawn;
 } Frontend;
+
+static void draw(Frontend *frontend) {
+    App *app = frontend->app;
+    if (!app->dirty) return;
+    uint16_t now = msc_ticks();
+    if (app->view == APP_JOB && !app->paused && !fileops_status(app->job)->cancel_requested &&
+        (uint16_t)(frontend->drawn - now) < 3277) return;
+    ui_draw(frontend->ui, app);
+    app->dirty = false;
+    frontend->drawn = now;
+}
 
 static bool pump(void *ctx) {
     Frontend *frontend = ctx;
     App *app = frontend->app;
-    MscInfo info;
+    uint16_t now = msc_ticks();
+    if ((uint16_t)(frontend->polled - now) < 328) return false;
+    frontend->polled = now;
     ui_present(frontend->ui);
     InputEvent event = input_poll(INPUT_BROWSE);
     bool cancel = event.action == INPUT_BACK;
-    msc_poll(&info);
     if (app->job) {
         if (cancel) {
             app->paused = false;
@@ -40,10 +53,7 @@ static bool pump(void *ctx) {
         cancel = false;
     }
     if (storage_mutating()) cancel = false;
-    if (app->dirty) {
-        ui_draw(frontend->ui, app);
-        app->dirty = false;
-    }
+    draw(frontend);
     return cancel;
 }
 
@@ -116,8 +126,7 @@ int main(int argc, char **argv) {
         result = 1;
     } else {
         resident_foreground(true);
-        frontend.app = app;
-        frontend.ui = &ui;
+        frontend = (Frontend){.app = app, .ui = &ui};
         hooks.pump = pump;
         hooks.ctx = &frontend;
         app_init(app, &hooks);
@@ -127,17 +136,19 @@ int main(int argc, char **argv) {
         while (app->running) {
             ui_present(&ui);
             app->now = resident_seconds();
-            app_tick(app);
+            uint16_t start = msc_ticks();
+            do {
+                app_tick(app);
+            } while (app->view == APP_JOB && !app->paused && (uint16_t)(start - msc_ticks()) < 328);
+            frontend.polled = msc_ticks();
             InputEvent event = input_poll(app->view == APP_EDITOR ? INPUT_EDIT : INPUT_BROWSE);
             if (event.action == INPUT_IME_NEXT && app->view == APP_EDITOR && !app->editor.hex_mode) {
                 ui_language_set((UiLanguage)language_current());
                 name_ime_run(app, argc ? argv[0] : NULL, draw_ime, &frontend);
             } else app_handle(app, event);
             if (app->view == APP_LAUNCH) launch(app, directory, documents);
-            if (app->dirty) {
-                ui_draw(&ui, app);
-                app->dirty = false;
-            }
+            draw(&frontend);
+            if (app->view == APP_JOB && !app->paused) continue;
             unsigned elapsed = msc_wait();
             if (app->view != APP_DELETE_CONFIRM && app->view != APP_REPAIR && app->view != APP_CONFLICT)
                 input_advance(elapsed);

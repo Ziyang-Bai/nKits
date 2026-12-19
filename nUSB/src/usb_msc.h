@@ -32,6 +32,10 @@ MscResult msc_sync(void);
 MscResult msc_eject(void);
 void msc_close(void);
 void msc_poll(MscInfo *info);
+/* Timer 2 counts down at 32768 Hz. */
+static inline uint16_t msc_ticks(void) {
+    return *(volatile uint32_t *)0x900d0024;
+}
 /* Wait about 10ms with OS interrupts enabled; return elapsed 32768Hz ticks. */
 unsigned msc_wait(void);
 

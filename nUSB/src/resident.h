@@ -44,6 +44,10 @@ typedef struct {
     MscResult (*eject)(uint32_t generation);
     volatile bool foreground;
     void *document_task;
+#ifdef NUSB_DIAGNOSTIC
+    const struct NativeUsb **native;
+    void (*release_pipes)(void);
+#endif
 } ResidentApi;
 
 /* The publisher keeps its image until reboot; each frontend owns its UI. */

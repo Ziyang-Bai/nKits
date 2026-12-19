@@ -3,7 +3,7 @@
 
 #include <libndls.h>
 
-typedef struct {
+typedef struct NativeUsb {
     __typeof__(&TCT_Local_Control_Interrupts) TCT_Local_Control_Interrupts;
     __typeof__(&device_get_ivars) device_get_ivars;
     __typeof__(&device_get_softc) device_get_softc;
@@ -21,8 +21,5 @@ typedef struct {
     __typeof__(&usbd_get_interface_descriptor) usbd_get_interface_descriptor;
     __typeof__(&usb_register_driver) usb_register_driver;
 } NativeUsb;
-
-/* Diagnostic access only; not part of ResidentApi. */
-const NativeUsb **msc_backend_native(void);
 
 #endif

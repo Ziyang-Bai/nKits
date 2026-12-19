@@ -12,8 +12,7 @@ typedef struct {
     bool foreground;
     uint32_t cursor_control;
     uint32_t foreground_irqs;
-    void *refresh_timer;
-    int (*control_timer)(void *timer, unsigned command);
+    UiRefresh refresh;
 } Ui;
 
 bool ui_init(Ui *ui);

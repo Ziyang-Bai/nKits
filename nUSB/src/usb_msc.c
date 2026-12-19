@@ -58,10 +58,6 @@ static const NativeUsb native_cas = {
 
 static const NativeUsb *os;
 
-const NativeUsb **msc_backend_native(void) {
-    return &os;
-}
-
 typedef struct {
     usbd_pipe_handle pipe;
     usbd_xfer_handle xfer;
@@ -180,11 +176,9 @@ static void abort_transfers(void) {
 }
 
 static unsigned wait_irq(void) {
-    /* Timer 2's second counter measures elapsed time across an OS interrupt. */
-    volatile uint32_t *counter = (volatile uint32_t *)0x900d0024;
-    uint16_t start = *counter;
+    uint16_t start = msc_ticks();
     __asm__ volatile ("mcr p15, 0, %0, c7, c0, 4" : : "r"(0) : "memory");
-    return (uint16_t)(start - *counter);
+    return (uint16_t)(start - msc_ticks());
 }
 
 unsigned msc_wait(void) {
@@ -248,7 +242,7 @@ static MscResult bulk(void *ctx, uint8_t endpoint, void *buf, uint32_t len,
             wait_abort(result);
             return result;
         }
-        elapsed += wait_irq();
+        if (transfer->pending) elapsed += wait_irq();
     }
     if (!usb.info.connected) return MSC_NO_DEVICE;
     uint32_t size = 0;
@@ -379,6 +373,7 @@ static int detach(device_t self) {
 
 static MscResult open_transfer(Transfer *transfer, uint8_t endpoint) {
     if (!usb.info.connected) return MSC_NO_DEVICE;
+    if (transfer->xfer) return MSC_OK;
     usbd_status status = os->usbd_open_pipe(usb.iface, endpoint, USBD_EXCLUSIVE_USE,
                                           &transfer->pipe);
     if (status != USBD_NORMAL_COMPLETION) return usb_result(status);
@@ -387,14 +382,27 @@ static MscResult open_transfer(Transfer *transfer, uint8_t endpoint) {
     return transfer->xfer ? MSC_OK : MSC_IO_ERROR;
 }
 
-static void backend_close(void) {
-    /* OS 6.4 reopens pipes at DATA0. Synchronize the attached device's
-       endpoint toggles through BOT reset recovery before the next command. */
+static void release_pipes(void) {
+    /* OS 6.4 reopens pipes at DATA0, so the next command needs BOT recovery. */
     if (usb.in.pipe || usb.out.pipe) usb.bot.needs_reset = true;
     wait_abort(MSC_CANCELLED);
     usb.info.ready = false;
     usb.api->session_active = 0;
     reap();
+}
+
+static void backend_close(void) {
+    /* Native file operations close the session after each handle. Keep the
+       endpoint toggles with the attached drive across clean closes. */
+    if (!usb.info.ready || usb.bot.needs_reset) {
+        release_pipes();
+        return;
+    }
+    int mask = os->TCT_Local_Control_Interrupts(-1);
+    usb.hooks = (MscHooks){0};
+    usb.info.ready = false;
+    usb.api->session_active = 0;
+    os->TCT_Local_Control_Interrupts(mask);
 }
 
 static void session_changed(void) {
@@ -428,7 +436,7 @@ static MscResult acquire(MscInfo *info, const MscHooks *hooks, const uint32_t *e
     else if (result == MSC_OK && eject) change_media(false, true);
     usb.operation = false;
     os->TCT_Local_Control_Interrupts(mask);
-    if (result != MSC_OK || eject) backend_close();
+    if (result != MSC_OK || eject) release_pipes();
     if (result == MSC_OK) session_changed();
     usb.api->last_error = result;
     if (info) *info = usb.info;
@@ -501,6 +509,10 @@ void msc_backend_init(ResidentApi *api) {
     os = *(volatile uint32_t *)0x10000020u == 0x1042aee0u ?
          &native_cas : &native_ncas;
     usb.api = api;
+#ifdef NUSB_DIAGNOSTIC
+    api->native = &os;
+    api->release_pipes = release_pipes;
+#endif
     api->open = backend_open;
     api->read = backend_read;
     api->write = backend_write;

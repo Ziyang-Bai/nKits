@@ -15,6 +15,21 @@
 static bool keys[TEST_KEY_COUNT];
 bool (isKeyPressed)(const t_key *key) { return keys[key->id]; }
 
+int touchpad_scan(touchpad_report_t *report) {
+    static const t_key *const arrows[] = {
+        &KEY_NSPIRE_UP, &KEY_NSPIRE_DOWN, &KEY_NSPIRE_CLICK, &KEY_NSPIRE_LEFT, &KEY_NSPIRE_RIGHT
+    };
+    report->pressed = false;
+    for (unsigned i = 0; i < sizeof(arrows) / sizeof(*arrows); ++i) {
+        if (keys[arrows[i]->id]) {
+            report->pressed = true;
+            report->arrow = i;
+            break;
+        }
+    }
+    return 0;
+}
+
 static void expect_in(InputMode mode, InputAction action, uint32_t character) {
     InputEvent result = input_poll(mode);
     CHECK(result.action == action);

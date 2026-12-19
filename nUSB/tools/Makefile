@@ -39,6 +39,7 @@ $(BUILD)/resident_build.h: ../tests/build_id.py Makefile FORCE
 		--extra-source tools/diagnose.h --extra-source tools/Makefile \
 		--extra-source ../common/ui.c --extra-source ../common/ui.h --extra-source ../common/repeat.h \
 		--extra-source ../common/information.h --extra-source ../common/language.h \
+		--extra-source ../common/resident.h \
 		$(foreach source,$(filter tools/%,$(SOURCES)),--extra-source $(source)) \
 		--version '$(VERSION)' --commit '$(COMMIT)' --stage '$(STAGE)'
 

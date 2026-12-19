@@ -3,6 +3,8 @@
 
 #include <stdbool.h>
 
+struct s_ns_event;
+
 typedef struct {
     int id;
 } t_key;
@@ -50,6 +52,10 @@ TEST_KEY(KEY_NSPIRE_TAB, 74); TEST_KEY(KEY_NSPIRE_FLAG, 75);
 
 #undef TEST_KEY
 #define TEST_KEY_COUNT 76
+
+enum { TPAD_ARROW_UP, TPAD_ARROW_DOWN, TPAD_ARROW_CLICK, TPAD_ARROW_LEFT, TPAD_ARROW_RIGHT };
+typedef struct { unsigned char pressed, arrow; } touchpad_report_t;
+int touchpad_scan(touchpad_report_t *report);
 
 const char *get_documents_dir(void);
 int nl_exec(const char *path, int argc, char *argv[]);

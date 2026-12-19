@@ -74,15 +74,20 @@ InputEvent input_poll(InputMode mode) {
     bool character_down = false;
     InputEvent character = event(INPUT_NONE, 0);
     size_t index;
-    if (isKeyPressed(KEY_NSPIRE_UP)) keys |= 1u;
-    if (isKeyPressed(KEY_NSPIRE_DOWN)) keys |= 2u;
-    if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_RET) ||
-        isKeyPressed(KEY_NSPIRE_CLICK)) keys |= 4u;
+    touchpad_report_t pad;
+    if (!touchpad_scan(&pad) && pad.pressed) {
+        switch (pad.arrow) {
+        case TPAD_ARROW_UP: keys |= 1u; break;
+        case TPAD_ARROW_DOWN: keys |= 2u; break;
+        case TPAD_ARROW_CLICK: keys |= 4u; break;
+        case TPAD_ARROW_LEFT: keys |= 64u; break;
+        case TPAD_ARROW_RIGHT: keys |= 128u; break;
+        }
+    }
+    if (isKeyPressed(KEY_NSPIRE_ENTER) || isKeyPressed(KEY_NSPIRE_RET)) keys |= 4u;
     if (isKeyPressed(KEY_NSPIRE_ESC)) keys |= 8u;
     if (control && isKeyPressed(KEY_NSPIRE_R)) keys |= 16u;
     if (isKeyPressed(KEY_NSPIRE_MENU)) keys |= 32u;
-    if (isKeyPressed(KEY_NSPIRE_LEFT)) keys |= 64u;
-    if (isKeyPressed(KEY_NSPIRE_RIGHT)) keys |= 128u;
     if (isKeyPressed(KEY_NSPIRE_HOME)) keys |= 256u;
     if (isKeyPressed(KEY_NSPIRE_DEL)) keys |= 512u;
     if (isKeyPressed(KEY_NSPIRE_CAT)) keys |= 1024u;

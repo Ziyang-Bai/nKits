@@ -1,6 +1,7 @@
 #include "diagnose.h"
 #include "usb_msc_native.h"
 #include "resident_check.h"
+#include "resident_build.h"
 #include "bot.h"
 
 #include <string.h>
@@ -556,7 +557,7 @@ bool diagnose_usb_install(ResidentApi *api, bool local_backend) {
         api->session_active || resident_check_api(api, api->build_id) != RESIDENT_COMPATIBLE ||
         !gate(api, cas)) return false;
     const NativeUsb **location;
-    if (local_backend) location = msc_backend_native();
+    if (!memcmp(api->build_id, NUSB_BUILD_ID, sizeof(api->build_id))) location = api->native;
     else {
         if (!cas || memcmp(api->build_id, LEGACY_BUILD, sizeof(api->build_id)) ||
             (uint32_t)api->write > UINT32_MAX - 0x32a70u) return false;
@@ -565,6 +566,8 @@ bool diagnose_usb_install(ResidentApi *api, bool local_backend) {
     if (!resident_ram_range((uint32_t)location, 4) ||
         !resident_ram_range((uint32_t)*location, sizeof(NativeUsb)) ||
         memcmp(*location, cas ? cas_table : ncas_table, sizeof(NativeUsb))) return false;
+    /* Capture both pipe opens even if a previous OS file access left them idle. */
+    if (api == resident_api()) api->release_pipes();
     memset(&diag, 0, sizeof(diag));
     diag.original = *location; diag.location = location; diag.api = api;
     diag.local = local_backend; diag.profile = DIAG_BASELINE;
@@ -828,6 +831,8 @@ bool diagnose_usb_information(FILE *report) {
         retain_pending();
         return false;
     }
+    if (!safe && diag.api == resident_api() && diag.api->session_id == diag.info.session)
+        diag.api->release_pipes();
     return safe;
 }
 
@@ -966,6 +971,8 @@ void diagnose_usb_remove(void) {
     if (!diag.installed) return;
     info_release();
     retain_pending();
+    if (diag.api == resident_api() && !diag.api->session_active && !diag.blocked)
+        diag.api->release_pipes();
     int mask = irq(-1);
     if (*diag.location == &diag.hooks) *diag.location = diag.original;
     else { diag.blocked = true; nl_set_resident(); }

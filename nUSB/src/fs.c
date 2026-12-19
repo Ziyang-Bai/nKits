@@ -28,7 +28,7 @@ static uint8_t sector0[FF_MAX_SS];
 static struct {
     uint8_t *data;
     uint32_t first, count;
-    uint64_t end;
+    uint64_t start, end;
 } scan;
 static uint32_t generation;
 static uint64_t epoch, revision;
@@ -115,7 +115,14 @@ DRESULT disk_read(BYTE pdrv, BYTE *buf, LBA_t lba, UINT count) {
         io_result = FS_IO_ERROR;
         return RES_ERROR;
     }
-    if (scan.data && count == 1 && lba < scan.end) {
+    if (count == 1 && lba >= scan.start && lba < scan.end) {
+        if (!scan.data) {
+            scan.data = malloc(BOT_TRANSFER_LIMIT);
+            if (!scan.data) {
+                io_result = FS_NO_MEMORY;
+                return RES_ERROR;
+            }
+        }
         if (lba - scan.first >= scan.count) {
             uint32_t batch = BOT_TRANSFER_LIMIT / device.sector_size;
             if (batch > scan.end - lba) batch = scan.end - lba;
@@ -416,32 +423,44 @@ FsResult fs_volume_info(FsVolumeInfo *out) {
     return FS_OK;
 }
 
-FsResult fs_space(uint64_t *total, uint64_t *available) {
+static FsResult free_space(uint64_t needed, uint64_t *available) {
     FATFS *fs;
     DWORD free_clusters;
-    uint64_t cluster_bytes;
-    FsResult result;
-    if (!total || !available) return FS_INVALID_ARGUMENT;
     if (!mounted || !disk_present()) return FS_NO_DEVICE;
+    uint64_t cluster_bytes = (uint64_t)volume.csize * volume.ssize;
+    if (needed > (volume.n_fatent - 2) * cluster_bytes) return FS_NO_SPACE;
+    DWORD clusters = (needed + cluster_bytes - 1) / cluster_bytes;
     io_result = FS_OK;
     if (volume.free_clst > volume.n_fatent - 2) {
         uint64_t bytes = volume.fs_type == FS_EXFAT ? (volume.n_fatent - 2u + 7ull) / 8 :
                                                      (uint64_t)volume.n_fatent * 4;
-        scan.end = (volume.fs_type == FS_EXFAT ? volume.bitbase : volume.fatbase) +
-                   (bytes + volume.ssize - 1) / volume.ssize;
-        if (scan.end > end_sector) return FS_IO_ERROR;
+        uint64_t base = volume.fs_type == FS_EXFAT ? volume.bitbase : volume.fatbase;
+        uint64_t end = base + (bytes + volume.ssize - 1) / volume.ssize;
+        if (end > end_sector) return FS_IO_ERROR;
+        /* Small copies often need only the first sector. Batch subsequent reads. */
+        scan.start = base + (needed != 0);
+        scan.end = end;
         scan.count = 0;
-        scan.data = malloc(BOT_TRANSFER_LIMIT);
-        if (!scan.data) return FS_NO_MEMORY;
     }
-    result = fs_result(f_getfree("0:", &free_clusters, &fs));
+    FsResult result = fs_result(f_getfree_until("0:", &free_clusters, &fs, clusters));
     free(scan.data);
     scan.data = NULL;
+    scan.end = 0;
     if (result != FS_OK) return result;
-    cluster_bytes = (uint64_t)fs->csize * fs->ssize;
-    *total = (fs->n_fatent - 2) * cluster_bytes;
     *available = free_clusters * cluster_bytes;
-    return FS_OK;
+    return *available >= needed ? FS_OK : FS_NO_SPACE;
+}
+
+FsResult fs_check_space(uint64_t bytes) {
+    uint64_t available;
+    return bytes ? free_space(bytes, &available) : FS_OK;
+}
+
+FsResult fs_space(uint64_t *total, uint64_t *available) {
+    if (!total || !available) return FS_INVALID_ARGUMENT;
+    FsResult result = free_space(0, available);
+    if (result == FS_OK) *total = (uint64_t)(volume.n_fatent - 2) * volume.csize * volume.ssize;
+    return result;
 }
 
 static FsResult check_mirror(bool exfat) {

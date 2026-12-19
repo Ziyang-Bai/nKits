@@ -21,33 +21,6 @@ static int text_height;
 
 static Gc graphics;
 
-static bool pause_refresh(Ui *ui) {
-    uint32_t marker = *(volatile uint32_t *)0x10000020u;
-    if (marker != 0x1042aee0u && marker != 0x10429ec0u) return true;
-
-    /* OS 6.4's display driver: context literal and TMS_Control_Timer call.
-       Resolve relocated data/code through the HAL shared by CAS and non-CAS. */
-    if (*(const uint32_t *)0x10006c94u != 0xe59f406cu) return false;
-    uint32_t slot = *(const uint32_t *)0x10006d08u;
-    uint32_t call = *(const uint32_t *)0x10006e90u;
-    if (slot < 0x10000000u || slot > 0x13fffffcu || (slot & 3) ||
-        (call & 0xff000000u) != 0xeb000000u) return false;
-    uint32_t context = *(const uint32_t *)(uintptr_t)slot;
-    if (context < 0x10000000u || context > 0x13ffff7cu || (context & 3))
-        return false;
-    uint8_t *timer = (uint8_t *)(uintptr_t)context + 0x10;
-    if (*(const uint32_t *)(timer + 0x0c) != 0x54494d45u ||
-        memcmp(timer + 0x10, "DISPCPY", 8)) return false;
-    uintptr_t control = 0x10006e98u + ((int32_t)(call << 8) >> 6);
-    if (control < 0x10000000u || control >= 0x14000000u) return false;
-    if (*(volatile uint8_t *)(timer + 0x20)) {
-        ui->control_timer = (int (*)(void *, unsigned))control;
-        if (ui->control_timer(timer, 4)) return false;
-        ui->refresh_timer = timer;
-    }
-    return true;
-}
-
 void ui_present(Ui *ui) {
     if (ui && ui->foreground && (LCD_CURSOR_CONTROL & 1))
         LCD_CURSOR_CONTROL &= ~1u;
@@ -78,7 +51,7 @@ bool ui_init(Ui *ui) {
     /* lcd_init keeps CX II's panel conversion in dedicated VRAM. */
     if (!ui || !lcd_init(lcd_type() == SCR_320x240_4 ? SCR_320x240_4 : SCR_320x240_565))
         return false;
-    if (!ui_canvas_open(&ui->canvas) || (is_cx2 && !pause_refresh(ui))) {
+    if (!ui_canvas_open(&ui->canvas) || (is_cx2 && !ui_pause_refresh(&ui->refresh))) {
         ui_canvas_close(&ui->canvas);
         lcd_init(SCR_TYPE_INVALID);
         return false;
@@ -102,10 +75,7 @@ void ui_destroy(Ui *ui) {
         if (ui->foreground) {
             LCD_CURSOR_CONTROL = ui->cursor_control;
             VIC_ENABLE = ui->foreground_irqs;
-            if (ui->refresh_timer) {
-                ui->control_timer(ui->refresh_timer, 5);
-                ui->refresh_timer = NULL;
-            }
+            ui_resume_refresh(&ui->refresh);
             ui->foreground = false;
         }
         lcd_init(SCR_TYPE_INVALID);
@@ -305,7 +275,7 @@ static void job_view(const App *app) {
         "Up/Down: Scroll   Enter: Acknowledge" : "Space: Pause / Resume   Esc: Cancel"));
 }
 
-static void editor_view(const App *app) {
+static void editor_view(const App *app, const ImeView *composition) {
     char text[768];
     unsigned cursor;
     frame(L(app->edit == EDIT_SEARCH ? "Search" :
@@ -325,8 +295,14 @@ static void editor_view(const App *app) {
         (unsigned long)name_editor_scalar(&app->editor),
         (unsigned)name_editor_units(&app->editor));
     draw_text(2, 181, text, UI_BLACK);
-    ui_draw_row_text(graphics, L("Flag: Pinyin   Ctrl+Del: Backspace"), 8, 196,
-                     304, Regular9, ui_themes[0].muted);
+    if (ime_ui_active(composition)) {
+        ime_ui_draw(graphics, composition);
+        return;
+    }
+    const char *hint = composition ?
+        ui_text_for((UiLanguage)language_current(), "Pinyin", "拼音", "Pinyin") :
+        L("Flag: Pinyin   Ctrl+Del: Backspace");
+    ui_draw_row_text(graphics, hint, 8, 196, 304, Regular9, ui_themes[0].muted);
     ui_draw_footer(graphics, &ui_themes[0], L("Catalog: U+  Enter: Accept  Esc: Cancel"));
 }
 
@@ -410,8 +386,7 @@ void ui_draw(Ui *ui, const App *app) {
     } else if (app->view == APP_HELP || app->view == APP_ABOUT) information(app);
     else if (app->view == APP_LANGUAGE) language_view(app);
     else if (app->view == APP_EDITOR) {
-        editor_view(app);
-        if (ui->composition) ime_ui_draw(graphics, ui->composition);
+        editor_view(app, ui->composition);
     } else if (app->view == APP_PREVIEW) preview_view(app);
     else if (app->view == APP_TRASH) trash_view(app);
     else if (app->view == APP_SPACE) {

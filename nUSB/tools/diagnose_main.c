@@ -147,10 +147,10 @@ int main(void) {
     if (!error) {
         fprintf(report, "backend=%s\nresident_build=%s\n", publisher ? "diagnostic_bootstrap" : "existing_resident", api->build_id);
         MscInfo info = {0};
+        diagnose_progress(0, DIAG_PROFILE_COUNT, "Waiting for OTG drive (20 second limit)");
         for (unsigned elapsed = 0; elapsed < 20u * 32768u && !diagnose_cancelled();) {
             api->poll(&info);
             if (info.connected) break;
-            diagnose_progress(0, DIAG_PROFILE_COUNT, "Waiting for OTG drive (20 second limit)");
             elapsed += msc_wait();
         }
         if (!info.connected) error = "No drive detected: a new driver may require one unplug/reinsert";
@@ -170,7 +170,7 @@ int main(void) {
         if (pending) nl_set_resident();
     }
     bool saved = !ferror(report);
-    bool restart = publisher || pending || (api && api->state == RESIDENT_FAILED);
+    bool restart = publisher || pending || (api && (api == resident_api() || api->state == RESIDENT_FAILED));
     fprintf(report, "[completion]\npassed=%u\nfailed=%u\nskipped=%u\nstopped=%u\n"
             "leftovers=%u\npending_callback=%u\nrestart_required=%u\nreport_complete=%u\n",
             summary.passed, summary.failed, summary.skipped, summary.stopped,
