@@ -10,46 +10,64 @@
     .word 0
 .endm
 
-/* The same enumerator also runs for recursive deletes and size queries.
-   Only the document tree's list collector should see additional files. */
+/* The enumerator saves the caller's folder (r10) and return address.
+   Only the two calls that populate the visible tree may filter entries. */
 gate documents_filter
-    rsbs r1, r7, #1
-    movlo r1, #0
     ldr ip, documents_collector
     cmp r9, ip
     bne 1f
-    ldr ip, [r10, #8]
-    cmp ip, #0
+    ldr ip, [sp, #0x6c]
+    ldr r1, documents_folders
+    cmp ip, r1
+    ldrne r1, documents_files
+    cmpne ip, r1
     bne 1f
-    ldr ip, [r10, #4]
-    cmp ip, #0
-    beq 1f
     ldr ip, documents_root
     ldrb ip, [ip, #1]
     cmp ip, #0
-    movne r1, #0
-1:  ldr pc, documents_filter
-.global documents_collector, documents_root
+    beq 1f
+    ldr r1, [sp, #0x64]
+    push {r0, lr}
+    bl documents_hidden
+    cmp r0, #0
+    pop {r0, lr}
+    ldrne pc, documents_skip
+    mov r1, #0
+    ldr pc, documents_filter
+1:  rsbs r1, r7, #1
+    movlo r1, #0
+    ldr pc, documents_filter
+.global documents_collector, documents_root, documents_folders, documents_files, documents_skip
 documents_collector: .word 0
 documents_root: .word 0
+documents_folders: .word 0
+documents_files: .word 0
+documents_skip: .word 0
+
+gate documents_sort
+    push {r0, r1, r4, lr}
+    mov r0, r4
+    bl documents_order
+    mov r3, r0
+    pop {r0, r1, r4, lr}
+    mov r2, #0x1c
+    ldr pc, documents_sort
 
 /* The OS uses the folder flag to choose between a literal name and
    stripping/appending .tns. Keep the item's real type for file operations. */
-.macro full_name item
+.macro full_name item, function=documents_literal_name
     push {r4, lr}
     mov r4, sp
     bic sp, sp, #7
     mov r0, \item
-    bl documents_literal_name
+    bl \function
     mov sp, r4
     pop {r4, lr}
 .endm
 
 gate documents_display
-    ldr r0, documents_root
-    ldrb r0, [r0, #1]
-    cmp r0, #0
-    ldreq r0, [r10, #4]
+    ldr r1, [sp, #0x124]
+    full_name r10, documents_full_name
     cmp r0, #0
     ldr pc, documents_display
 
@@ -95,6 +113,20 @@ gate documents_select
 .global documents_pick, documents_cleanup
 documents_pick: .word 0
 documents_cleanup: .word 0
+
+/* Both Del and Edit > Delete reach this point with r4-r10 and lr saved. */
+gate documents_delete
+    mov r4, sp
+    mov r5, r0
+    bic sp, sp, #7
+    bl documents_trash
+    mov sp, r4
+    cmp r0, #0
+    popne {r4-r10, pc}
+    mov r0, r5
+    sub sp, sp, #0x128
+    ldr r2, [r10]
+    ldr pc, documents_delete
 
 gate documents_menu
     mov r5, r0

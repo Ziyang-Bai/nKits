@@ -48,6 +48,16 @@ bool ui_form(const char *title, UiField *fields, unsigned count) {
     return true;
 }
 void quick_menu(bool apps, QuickLaunch *launch) { (void)apps; (void)launch; abort(); }
+void quick_folders(const char *path, QuickLaunch *launch) { (void)path; (void)launch; abort(); }
+void listing_page(UiCanvas *canvas) { (void)canvas; abort(); }
+void listing_toggle(const char *path) { (void)path; abort(); }
+bool listing_hidden(const char *path) { return strstr(path, "/Hidden") != NULL; }
+static const char *program;
+bool nconfig_pick_file(char *path) {
+    if (!program) return false;
+    strcpy(path, program);
+    return true;
+}
 bool quick_pin(const char *path, bool app, const char **error) {
     (void)path; (void)app; (void)error;
     abort();
@@ -81,6 +91,8 @@ static void test_search(void) {
     put("资料/数学.txtz", "wrong extension");
     put("资料/数学.bin", "wrong extension");
     put("资料/物理.txt", "other");
+    assert(!mkdir("Hidden", 0700));
+    put("Hidden/数学.txt", "hidden");
 
     extension = ".txt";
     input = "";
@@ -113,6 +125,19 @@ static void test_search(void) {
     assert(!launch.program[0] && !launch.path[0]);
     file_tools(FILE_OPEN_WITH, root, &launch);
     assert(!launch.path[0] && !strcmp(message, "Not a file"));
+    const struct Step custom[] = {{5, 0, "Choose another program..."}};
+    steps = custom;
+    program = expected;
+    file_tools(FILE_OPEN_WITH, current, &launch);
+    assert(!*launch.path && !*launch.program && strstr(message, "Ndless"));
+    char viewer[FILENAME_MAX];
+    snprintf(viewer, sizeof(viewer), "%s/viewer.tns", root);
+    put(viewer, "Zehn");
+    steps = custom;
+    program = viewer;
+    file_tools(FILE_OPEN_WITH, current, &launch);
+    assert(!strcmp(launch.path, current) && !strcmp(launch.program, viewer));
+    program = NULL;
 }
 
 static void test_create(void) {

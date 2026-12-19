@@ -209,38 +209,6 @@ static bool join(char *output, const char *directory, const char *name,
     return fail(error, capacity, "Path too long", directory);
 }
 
-static bool count_tree(const char *path, size_t *count, char *error, size_t capacity) {
-    struct stat status;
-    bool exists;
-    FileList list;
-    size_t i;
-    if (!get_status(path, &status, &exists, error, capacity)) return false;
-    if (!exists) return fail(error, capacity, "Missing source", path);
-    if (S_ISREG(status.st_mode)) {
-        if (*count == (size_t)-1) return fail(error, capacity, "Too many files", path);
-        (*count)++;
-        return true;
-    }
-    if (!S_ISDIR(status.st_mode)) return fail(error, capacity, "Not a file or directory", path);
-    if (!files_list(path, &list)) return fail(error, capacity, "Cannot read directory", path);
-    for (i = 0; i < list.count; i++) {
-        char full[FILENAME_MAX];
-        if (!join(full, path, list.items[i].name, error, capacity) ||
-            !count_tree(full, count, error, capacity)) {
-            files_free(&list);
-            return false;
-        }
-    }
-    files_free(&list);
-    return true;
-}
-
-bool files_count(const char *path, size_t *count, char *error, size_t capacity) {
-    clear_error(error, capacity);
-    *count = 0;
-    return count_tree(path, count, error, capacity);
-}
-
 static bool same_files(const char *source, const char *destination,
                        char *error, size_t capacity) {
     unsigned char a[1024], b[1024];
@@ -264,19 +232,17 @@ static bool same_files(const char *source, const char *destination,
     return ok || fail(error, capacity, "File verification failed", destination);
 }
 
-static bool copy_file(const char *source, const char *destination, bool *created,
+static bool copy_file(const char *source, const char *destination,
                       char *error, size_t capacity) {
     unsigned char buffer[1024];
     FILE *input = fopen(source, "rb"), *output;
     bool ok = true;
-    if (created) *created = false;
     if (!input) return fail(error, capacity, "Cannot open file", source);
     output = fopen(destination, "wb");
     if (!output) {
         fclose(input);
         return fail(error, capacity, "Cannot write file", destination);
     }
-    if (created) *created = true;
     for (;;) {
         size_t count = fread(buffer, 1, sizeof(buffer), input);
         if (count && fwrite(buffer, 1, count, output) != count) { ok = false; break; }
@@ -374,15 +340,15 @@ bool files_save(const char *path, const void *data, size_t size,
     parent_directory(path, parent);
     if (strcmp(parent, ".") && !files_mkdirs(parent, error, capacity)) return false;
     if (!write_data(temporary, data, size, error, capacity)) return false;
-    if (exists && !copy_file(path, backup, NULL, error, capacity)) {
+    if (exists && !copy_file(path, backup, error, capacity)) {
         char cleanup[FILENAME_MAX + 160];
         if (!remove_helper(backup, cleanup, sizeof(cleanup)))
             return fail(error, capacity, "Backup failed; incomplete recovery file", backup);
         return false;
     }
-    if (!copy_file(temporary, path, NULL, error, capacity)) {
+    if (!copy_file(temporary, path, error, capacity)) {
         if (exists) {
-            if (!copy_file(backup, path, NULL, error, capacity))
+            if (!copy_file(backup, path, error, capacity))
                 return fail(error, capacity, "Save and restore failed; backup", backup);
             return fail(error, capacity, "Save failed; original restored", path);
         }
@@ -451,93 +417,4 @@ static bool delete_tree(const char *path, char *error, size_t capacity) {
 bool files_delete(const char *path, char *error, size_t capacity) {
     clear_error(error, capacity);
     return delete_tree(path, error, capacity);
-}
-
-static bool preflight(const char *source, const char *destination,
-                      char *error, size_t capacity) {
-    struct stat status;
-    FileList list;
-    bool exists;
-    size_t i;
-    if (!get_status(source, &status, &exists, error, capacity)) return false;
-    if (!exists) return fail(error, capacity, "Missing source", source);
-    if (S_ISREG(status.st_mode)) {
-        FILE *file = fopen(source, "rb");
-        if (!file) return fail(error, capacity, "Cannot open file", source);
-        if (fclose(file)) return fail(error, capacity, "Cannot close file", source);
-        return true;
-    }
-    if (!S_ISDIR(status.st_mode)) return fail(error, capacity, "Not a file or directory", source);
-    if (!files_list(source, &list)) return fail(error, capacity, "Cannot read directory", source);
-    for (i = 0; i < list.count; i++) {
-        char from[FILENAME_MAX], to[FILENAME_MAX];
-        if (!join(from, source, list.items[i].name, error, capacity) ||
-            !join(to, destination, list.items[i].name, error, capacity) ||
-            !preflight(from, to, error, capacity)) {
-            files_free(&list);
-            return false;
-        }
-    }
-    files_free(&list);
-    return true;
-}
-
-static bool copy_tree(const char *source, const char *destination, bool *created,
-                      char *error, size_t capacity) {
-    struct stat status;
-    FileList list;
-    bool exists;
-    size_t i;
-    *created = false;
-    if (!get_status(source, &status, &exists, error, capacity)) return false;
-    if (!exists) return fail(error, capacity, "Missing source", source);
-    if (S_ISREG(status.st_mode))
-        return copy_file(source, destination, created, error, capacity);
-    if (!S_ISDIR(status.st_mode)) return fail(error, capacity, "Not a file or directory", source);
-    if (mkdir(destination, 0777)) return fail(error, capacity, "Cannot create directory", destination);
-    *created = true;
-    if (!files_list(source, &list)) return fail(error, capacity, "Cannot read directory", source);
-    for (i = 0; i < list.count; i++) {
-        char from[FILENAME_MAX], to[FILENAME_MAX];
-        bool child_created;
-        if (!join(from, source, list.items[i].name, error, capacity) ||
-            !join(to, destination, list.items[i].name, error, capacity) ||
-            !copy_tree(from, to, &child_created, error, capacity)) {
-            files_free(&list);
-            return false;
-        }
-    }
-    files_free(&list);
-    return true;
-}
-
-FilesResult files_move(const char *source, const char *destination,
-                       char *error, size_t capacity) {
-    char parent[FILENAME_MAX], cleanup[FILENAME_MAX + 160];
-    struct stat status;
-    bool exists, created;
-    clear_error(error, capacity);
-    if (!path_valid(source) || !path_valid(destination)) {
-        fail(error, capacity, "Invalid path", !path_valid(source) ? source : destination);
-        return FILES_FAILED;
-    }
-    if (files_within(destination, source)) {
-        fail(error, capacity, "Destination is inside source", destination);
-        return FILES_FAILED;
-    }
-    if (!get_status(destination, &status, &exists, error, capacity)) return FILES_FAILED;
-    if (exists) { fail(error, capacity, "Destination exists", destination); return FILES_FAILED; }
-    parent_directory(destination, parent);
-    if (stat(parent, &status) || !S_ISDIR(status.st_mode)) {
-        fail(error, capacity, "Cannot read destination directory", parent);
-        return FILES_FAILED;
-    }
-    if (!preflight(source, destination, error, capacity)) return FILES_FAILED;
-    if (!copy_tree(source, destination, &created, error, capacity)) {
-        if (created && !delete_tree(destination, cleanup, sizeof(cleanup)))
-            fail(error, capacity, "Copy failed; destination cleanup incomplete", destination);
-        return FILES_FAILED;
-    }
-    if (!delete_tree(source, error, capacity)) return FILES_COPIED;
-    return FILES_OK;
 }

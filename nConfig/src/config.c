@@ -254,27 +254,32 @@ bool config_remove(Config *cfg, const char *key) {
     return candidate(cfg, text, pos);
 }
 
-bool config_save(Config *cfg) {
-    char *disk, parent[FILENAME_MAX], *slash;
+static bool unchanged(Config *cfg, bool expected, const char *text, size_t size) {
+    char *disk;
     size_t length;
     bool exists;
+    if (!files_read(cfg->path, &disk, &length, &exists, cfg->error, sizeof(cfg->error))) return false;
+    bool same = exists == expected && length == size && !memcmp(disk, text, length);
+    free(disk);
+    return same || fail(cfg, "Configuration changed on disk; reload before saving");
+}
+
+bool config_write(Config *cfg) {
     if (cfg->readonly) return false;
     if (!cfg->text) return fail(cfg, "Configuration not loaded");
-    cfg->error[0] = '\0';
-    if (!files_read(cfg->path, &disk, &length, &exists, cfg->error, sizeof(cfg->error))) return false;
-    if (exists != cfg->exists || length != cfg->original_length || memcmp(disk, cfg->original, length)) {
-        free(disk);
-        return fail(cfg, "Configuration changed on disk; reload before saving");
-    }
-    free(disk);
-    strcpy(parent, cfg->path);
-    slash = strrchr(parent, '/');
-    if (slash) {
-        if (slash == parent) slash[1] = '\0';
-        else *slash = '\0';
-        if (!files_mkdirs(parent, cfg->error, sizeof(cfg->error))) return false;
-    }
-    if (!files_save(cfg->path, cfg->text, cfg->length, cfg->error, sizeof(cfg->error))) return false;
+    return unchanged(cfg, cfg->exists, cfg->original, cfg->original_length) &&
+        files_save(cfg->path, cfg->text, cfg->length, cfg->error, sizeof(cfg->error));
+}
+
+bool config_restore(Config *cfg) {
+    if (cfg->exists && cfg->text == cfg->original) return true;
+    if (!unchanged(cfg, true, cfg->text, cfg->length)) return false;
+    if (!cfg->exists) return !remove(cfg->path) || fail(cfg, "Cannot delete file");
+    return files_save(cfg->path, cfg->original, cfg->original_length, cfg->error, sizeof(cfg->error));
+}
+
+bool config_save(Config *cfg) {
+    if (!config_write(cfg)) return false;
     if (cfg->original != cfg->text) free(cfg->original);
     cfg->original = cfg->text;
     cfg->original_length = cfg->length;

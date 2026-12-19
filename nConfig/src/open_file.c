@@ -13,6 +13,7 @@
 
 typedef struct {
     char directory[FILENAME_MAX], path[FILENAME_MAX], program[FILENAME_MAX];
+    size_t prefix;
 } Search;
 
 /* Keep only the best match so far. file_each limits each directory to 100 entries. */
@@ -25,7 +26,8 @@ static size_t find_file(Search *search, const char *const *names, size_t best) {
         const FileItem *item = &list.items[i];
         if (item->is_directory) {
             if (!browser_join_path(directory + length, FILENAME_MAX - length, "/", item->name)) continue;
-            best = find_file(search, names, best);
+            if (strcmp(directory + search->prefix, NCONFIG_TRASH_DIR))
+                best = find_file(search, names, best);
             directory[length] = '\0';
         } else {
             for (size_t j = 0; j < best; ++j) {
@@ -62,12 +64,16 @@ static bool association(Search *search, const char *ext) {
     return ok;
 }
 
-static bool run(const char *program, const char *path) {
+bool program_file(const char *path) {
     char header[4];
-    FILE *file = fopen(program, "rb");
+    FILE *file = fopen(path, "rb");
     if (!file) return false;
     bool valid = fread(header, sizeof(header), 1, file) == 1 && program_signature(header);
-    if (fclose(file) || !valid) return false;
+    return !fclose(file) && valid;
+}
+
+static bool run(const char *program, const char *path) {
+    if (!program_file(program)) return false;
 
     /* 0xDEAD is a load failure. 0xBEEF suppresses the OS dialog; other values are exit codes. */
     ResidentLoader execute = resident_document_loader();
@@ -97,6 +103,7 @@ static bool launch(const char *program, const char *path) {
     if (root[length - 1] == '/') --length;
     memcpy(search->directory, root, length);
     search->directory[length] = '\0';
+    search->prefix = length + 1;
     if (program) names[count++] = program;
     else {
         const char *dot = strrchr(strrchr(path, '/') + 1, '.');

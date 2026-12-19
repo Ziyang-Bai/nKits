@@ -24,8 +24,6 @@ static Save storage, *state;
 static bool retained;
 static char last_error[FILENAME_MAX + 160];
 
-extern int resident_publish(volatile uint32_t *, uint32_t *, uint32_t, uint32_t);
-
 static unsigned skip(unsigned *flag) {
     if (flag) *flag = 0;
     return 0x13f2;

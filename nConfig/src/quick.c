@@ -103,19 +103,21 @@ typedef struct {
 } QuickList;
 
 static char issue[FILENAME_MAX + 160];
-static unsigned cursor[2];
+enum ListKind { RECENT, PROGRAMS, FOLDERS };
+static unsigned cursor[3];
 
 static const char *base_name(const char *path) {
     const char *slash = strrchr(path, '/');
     return slash ? slash + 1 : path;
 }
 
-static bool allowed(const char *path, bool app) {
+static bool allowed(const char *path, enum ListKind kind) {
     const char *root = config_documents(get_documents_dir());
     if (!files_within(path, root) || !strcmp(path, root) || strpbrk(path, "\\\r\n")) return false;
     const char *name = base_name(path), *ext = strrchr(name, '.');
     if (!*name) return false;
-    if (app) return ext && ext != name && !strcasecmp(ext, ".tns");
+    if (kind == FOLDERS) return true;
+    if (kind == PROGRAMS) return ext && ext != name && !strcasecmp(ext, ".tns");
     return !ext || ext == name || strcmp(ext, ".tns");
 }
 
@@ -130,12 +132,13 @@ static void release(QuickList *list) {
     free(list->data);
 }
 
-static bool load(QuickList *list, bool apps, const char **error) {
+static bool load(QuickList *list, enum ListKind kind, const char **error) {
+    bool apps = kind == PROGRAMS;
     bool exists;
     size_t size;
     const char *root = config_documents(get_documents_dir());
-    if (!config_path(list->file, sizeof(list->file), root,
-                     apps ? "nconfig-apps.cfg" : "nconfig-recent.cfg", NULL)) {
+    const char *file = kind == FOLDERS ? "nconfig-folders.cfg" : apps ? "nconfig-apps.cfg" : "nconfig-recent.cfg";
+    if (!config_path(list->file, sizeof(list->file), root, file, NULL)) {
         *error = "Could not prepare nConfig settings";
         return false;
     }
@@ -169,12 +172,12 @@ static bool load(QuickList *list, bool apps, const char **error) {
         p += strcspn(p, "\r\n");
         while (*p == '\r' || *p == '\n') *p++ = '\0';
         if (pin && list->count != list->pinned) continue;
-        if (!pin && (apps || list->count - list->pinned >= RECENT_LIMIT)) continue;
+        if (!pin && (kind != RECENT || list->count - list->pinned >= RECENT_LIMIT)) continue;
         if (apps && *path != '/') {
             unsigned i = 0;
             while (i < defaults && strcmp(path, builtins[i])) ++i;
             if (i == defaults) continue;
-        } else if (!allowed(path, apps) || !strcmp(path, list->file)) continue;
+        } else if (!allowed(path, kind) || !strcmp(path, list->file)) continue;
         if (find_path(list, path) != list->count) continue;
         list->paths[list->count++] = path;
         if (pin) ++list->pinned;
@@ -260,16 +263,19 @@ static const char *recent_title(void) {
     return L("Recent and pinned", "最近与固定", "Récents et épinglés");
 }
 
-static int choose(UiCanvas *canvas, const QuickList *list, bool apps, unsigned *selected) {
+static int choose(UiCanvas *canvas, const QuickList *list, enum ListKind kind, unsigned *selected) {
+    bool apps = kind == PROGRAMS;
     const UiTheme *theme = ui_themes;
-    const char *title = apps ? L("Quick launch", "快捷启动器", "Lanceur") : recent_title();
+    const char *title = kind == FOLDERS ? L("Favorite folders", "文件夹收藏", "Dossiers favoris") :
+                        apps ? L("Quick launch", "快捷启动器", "Lanceur") : recent_title();
     const char *actions[] = {
         apps ? recent_title() : L("Pin a file...", "固定文件…", "Épingler un fichier…"),
         apps ? L("Add program...", "添加程序…", "Ajouter un programme…") :
                L("Clear recent files", "清空最近记录", "Effacer les récents")
     };
     const t_key *const digits[] = {&KEY_NSPIRE_1, &KEY_NSPIRE_2, &KEY_NSPIRE_3, &KEY_NSPIRE_4, &KEY_NSPIRE_5};
-    unsigned count = list->count + 2, top = 0;
+    if (kind == FOLDERS) actions[0] = L("Add selected folder", "收藏所选文件夹", "Ajouter le dossier sélectionné");
+    unsigned count = list->count + (kind == FOLDERS ? 1 : 2), top = 0;
     if (*selected >= count) *selected = count - 1;
     enum { BACK = 1, UP, DOWN, OPEN, MANAGE };
     KeyRepeat repeat = {0};
@@ -324,7 +330,7 @@ static int choose(UiCanvas *canvas, const QuickList *list, bool apps, unsigned *
     }
 }
 
-static void manage(UiCanvas *canvas, QuickList *list, bool apps, unsigned *selected,
+static void manage(UiCanvas *canvas, QuickList *list, enum ListKind kind, unsigned *selected,
                    const char **error) {
     unsigned at = *selected;
     const char *path = list->paths[at];
@@ -341,7 +347,7 @@ static void manage(UiCanvas *canvas, QuickList *list, bool apps, unsigned *selec
         down = count;
         items[count++] = L("Move down", "下移", "Descendre");
     }
-    items[count++] = pinned && !apps ? L("Unpin", "取消固定", "Désépingler") :
+    items[count++] = pinned && kind == RECENT ? L("Unpin", "取消固定", "Désépingler") :
         L("Remove from list", "从列表移除", "Retirer de la liste");
     items[count++] = L("Show path", "查看路径", "Afficher le chemin");
     int choice = ui_menu(canvas, base_name(path), items, count, 0);
@@ -360,7 +366,7 @@ static void manage(UiCanvas *canvas, QuickList *list, bool apps, unsigned *selec
         *selected = choice == up ? at - 1 : at + 1;
         list->paths[at] = list->paths[*selected];
         list->paths[*selected] = path;
-    } else if (pinned && !apps) {
+    } else if (pinned && kind == RECENT) {
         *selected = --list->pinned;
         memmove(list->paths + at, list->paths + at + 1, (*selected - at) * sizeof(*list->paths));
         list->paths[*selected] = path;
@@ -374,19 +380,29 @@ static void manage(UiCanvas *canvas, QuickList *list, bool apps, unsigned *selec
     save(list, error);
 }
 
-static void page(UiCanvas *canvas, bool apps, QuickLaunch *launch) {
+static void page(UiCanvas *canvas, enum ListKind kind, const char *directory, QuickLaunch *launch) {
     QuickList list;
     const char *error = NULL;
-    unsigned *selected = &cursor[apps];
-    if (!load(&list, apps, &error)) { nconfig_error(error); return; }
+    bool apps = kind == PROGRAMS;
+    unsigned *selected = &cursor[kind];
+    if (!load(&list, kind, &error)) { nconfig_error(error); return; }
     for (;;) {
-        int edit = choose(canvas, &list, apps, selected);
+        int edit = choose(canvas, &list, kind, selected);
         if (edit < 0) break;
         unsigned at = *selected;
         bool reload = false;
         error = NULL;
         if (edit) {
-            manage(canvas, &list, apps, selected, &error);
+            manage(canvas, &list, kind, selected, &error);
+        } else if (kind == FOLDERS) {
+            const char *folder = at < list.count ? list.paths[at] : directory;
+            struct stat st;
+            if (!allowed(folder, FOLDERS) || stat(folder, &st) || !S_ISDIR(st.st_mode))
+                error = L("Choose a folder in My Documents.", "请选择我的文档中的文件夹。", "Choisissez un dossier dans Mes classeurs.");
+            else if (at == list.count)
+                reload = add(&list, folder, false, true, selected, &error);
+            else if (nconfig_pick_in(folder, launch->path)) break;
+            else launch->path[0] = '\0';
         } else if (at < list.count) {
             const char *path = list.paths[at];
             if ((apps && *path != '/') || check_file(path, apps, &error)) {
@@ -394,13 +410,11 @@ static void page(UiCanvas *canvas, bool apps, QuickLaunch *launch) {
                 break;
             }
         } else if (apps && at == list.count) {
-            page(canvas, false, launch);
+            page(canvas, RECENT, NULL, launch);
             if (*launch->path) break;
         } else if (!apps && at == list.count + 1) {
-            int answer = ui_confirm("nConfig", L("Clear history? Pinned files stay.", "清空最近记录？固定文件将保留。", "Effacer l’historique ? Les fichiers épinglés restent."),
-                                    L("Clear", "清空", "Effacer"), L("Cancel", "取消", "Annuler"));
-            wait_no_key_pressed();
-            if (answer == 1 && list.count > list.pinned) {
+            const char *body = L("Clear history? Pinned files stay.", "清空最近记录？固定文件将保留。", "Effacer l’historique ? Les fichiers épinglés restent.");
+            if (nconfig_confirm("nConfig", body, L("Clear", "清空", "Effacer")) && list.count > list.pinned) {
                 list.count = list.pinned;
                 *selected = list.count + 1;
                 save(&list, &error);
@@ -416,16 +430,24 @@ static void page(UiCanvas *canvas, bool apps, QuickLaunch *launch) {
         }
         if (reload || error) {
             release(&list);
-            if (!load(&list, apps, &error)) { nconfig_error(error); return; }
+            if (!load(&list, kind, &error)) { nconfig_error(error); return; }
         }
     }
     release(&list);
 }
 
-void quick_menu(bool apps, QuickLaunch *launch) {
+static void show_list(enum ListKind kind, const char *directory, QuickLaunch *launch) {
     launch->program[0] = launch->path[0] = '\0';
     UiCanvas canvas;
     if (!ui_canvas_open(&canvas)) { nconfig_error("Out of memory"); return; }
-    page(&canvas, apps, launch);
+    page(&canvas, kind, directory, launch);
     ui_canvas_close(&canvas);
+}
+
+void quick_menu(bool apps, QuickLaunch *launch) {
+    show_list(apps ? PROGRAMS : RECENT, NULL, launch);
+}
+
+void quick_folders(const char *directory, QuickLaunch *launch) {
+    show_list(FOLDERS, directory, launch);
 }

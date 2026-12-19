@@ -1,6 +1,6 @@
 #define FILE_FAULTS_IMPLEMENTATION
 #include "file_faults.h"
-#include "startup.h"
+#include "files.h"
 #include "browser.h"
 
 #include <stdbool.h>
@@ -177,40 +177,9 @@ static bool test_cleanup_and_absence(void) {
     return true;
 }
 
-static bool test_move_failures(void) {
-    char source[FILENAME_MAX], destination[FILENAME_MAX], target[FILENAME_MAX], file[FILENAME_MAX];
+static bool test_directory_failures(void) {
+    char source[FILENAME_MAX], file[FILENAME_MAX];
     FileList list;
-    CHECK(put("source/a", "aaa"));
-    CHECK(put("source/b", "bbb"));
-    CHECK(path(source, "source"));
-    CHECK(path(destination, "destination"));
-    CHECK(path(target, "destination/b"));
-    fault_add(FAULT_WRITE, target, 0, 1);
-    CHECK(files_move(source, destination, error, sizeof(error)) == FILES_FAILED);
-    CHECK(fault_hits() == 1);
-    CHECK(content("source/a", "aaa"));
-    CHECK(content("source/b", "bbb"));
-    CHECK(missing("destination"));
-    fault_reset();
-    fault_add(FAULT_WRITE, target, 0, 1);
-    fault_add(FAULT_REMOVE, target, 0, 1);
-    CHECK(files_move(source, destination, error, sizeof(error)) == FILES_FAILED);
-    CHECK(fault_hits() == 2);
-    CHECK(strstr(error, "cleanup incomplete") != NULL);
-    CHECK(content("source/a", "aaa"));
-    CHECK(content("source/b", "bbb"));
-    fault_reset();
-    CHECK(files_delete(destination, error, sizeof(error)));
-    CHECK(path(file, "source/b"));
-    fault_add(FAULT_REMOVE, file, 0, 1);
-    CHECK(files_move(source, destination, error, sizeof(error)) == FILES_COPIED);
-    CHECK(fault_hits() == 1 && strstr(error, file) != NULL);
-    CHECK(content("destination/a", "aaa"));
-    CHECK(content("destination/b", "bbb"));
-    CHECK(content("source/b", "bbb"));
-    CHECK(missing("source/a"));
-    fault_reset();
-    CHECK(files_delete(source, error, sizeof(error)));
     CHECK(put("delete/a", "a"));
     CHECK(put("delete/b", "b"));
     CHECK(path(source, "delete"));
@@ -220,23 +189,19 @@ static bool test_move_failures(void) {
     CHECK(fault_hits() == 1 && strstr(error, file) != NULL);
     CHECK(missing("delete/a"));
     CHECK(content("delete/b", "b"));
-    CHECK(content("destination/a", "aaa"));
     fault_reset();
-    fault_add(FAULT_READDIR, "", 3, 1);
-    CHECK(!files_list(destination, &list));
+    fault_add(FAULT_READDIR, "", 2, 1);
+    CHECK(!files_list(source, &list));
     CHECK(fault_hits() == 1 && list.items == NULL && list.count == 0);
     fault_reset();
     fault_add(FAULT_CLOSEDIR, "", 0, 1);
-    CHECK(!files_list(destination, &list));
+    CHECK(!files_list(source, &list));
     CHECK(fault_hits() == 1 && list.items == NULL && list.count == 0);
     fault_reset();
-    CHECK(path(source, "destination/a"));
-    CHECK(path(target, "uncreated"));
-    fault_add(FAULT_OPEN, source, 0, 1);
-    CHECK(files_move(source, target, error, sizeof(error)) == FILES_FAILED);
+    fault_add(FAULT_OPEN, file, 0, 1);
+    CHECK(!files_save(file, "new", 3, error, sizeof(error)));
     CHECK(fault_hits() == 1);
-    CHECK(content("destination/a", "aaa"));
-    CHECK(missing("uncreated"));
+    CHECK(content("delete/b", "b"));
     fault_reset();
     return true;
 }
@@ -246,7 +211,7 @@ int main(void) {
     bool ok;
     if (!mkdtemp(temporary)) return 1;
     strcpy(root, temporary);
-    ok = test_save_failures() && test_cleanup_and_absence() && test_move_failures();
+    ok = test_save_failures() && test_cleanup_and_absence() && test_directory_failures();
     fault_reset();
     if (!files_delete(root, error, sizeof(error))) {
         fprintf(stderr, "%s\n", error);

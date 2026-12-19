@@ -50,6 +50,10 @@ bool nconfig_pick_file(char *path) {
     pick = NULL;
     return true;
 }
+bool nconfig_pick_in(const char *folder, char *path) {
+    assert(pick && files_within(pick, folder));
+    return nconfig_pick_file(path);
+}
 bool ui_canvas_open(UiCanvas *canvas) { memset(canvas, 0, sizeof(*canvas)); return true; }
 void ui_canvas_close(UiCanvas *canvas) { (void)canvas; }
 void ui_canvas_begin(UiCanvas *canvas) { (void)canvas; selected_row[0] = '\0'; }
@@ -158,6 +162,27 @@ static void programs(void) {
     assert(!*launch.path && !*launch.program && !strcmp(selected_row, "Recent and pinned"));
 }
 
+static void folders(void) {
+    QuickLaunch launch;
+    char dir[FILENAME_MAX], file[FILENAME_MAX];
+    snprintf(dir, sizeof(dir), "%s/Apps", root);
+    snprintf(file, sizeof(file), "%s/Apps/nedit.tns", root);
+    const TestKey add[] = {KEY(ENTER), KEY(ESC)};
+    set_keys(add, sizeof(add) / sizeof(*add));
+    quick_folders(dir, &launch);
+    assert(!launch.path[0] && strstr(selected_row, "Apps"));
+    const TestKey open[] = {KEY(ENTER)};
+    set_keys(open, 1);
+    pick = file;
+    quick_folders(root, &launch);
+    assert(!pick && !strcmp(launch.path, file) && !*launch.program);
+    const TestKey remove[] = {KEY(MENU), KEY(ESC)};
+    set_keys(remove, sizeof(remove) / sizeof(*remove));
+    command = "Remove from list";
+    quick_folders(root, &launch);
+    assert(!command && !access(file, F_OK) && !strcmp(selected_row, "Add selected folder"));
+}
+
 static void recent(void) {
     QuickLaunch launch;
     const char *error;
@@ -221,6 +246,7 @@ int main(void) {
     assert(!mkdir("Apps", 0700));
     home_menu();
     programs();
+    folders();
     recent();
     assert(!chdir(cwd) && files_delete(root, error, sizeof(error)));
     puts("nConfig quick launch tests passed");

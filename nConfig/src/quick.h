@@ -10,6 +10,7 @@ typedef struct {
 } QuickLaunch;
 
 void quick_menu(bool apps, QuickLaunch *launch);
+void quick_folders(const char *directory, QuickLaunch *launch);
 bool quick_pin(const char *path, bool app, const char **error);
 void quick_record(const char *path);
 

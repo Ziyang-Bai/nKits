@@ -30,6 +30,10 @@ bool config_set(Config *cfg, const char *key, const char *value);
 bool config_remove(Config *cfg, const char *key);
 bool config_save(Config *cfg);
 
+/* Write without discarding the original, then restore if the live change fails. */
+bool config_write(Config *cfg);
+bool config_restore(Config *cfg);
+
 bool config_key_valid(const char *key);
 bool config_value_valid(const char *value);
 bool config_extension_valid(const char *ext);

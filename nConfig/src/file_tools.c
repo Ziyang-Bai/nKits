@@ -1,5 +1,6 @@
 #include "file_tools.h"
 #include "files.h"
+#include "listing.h"
 #include "open_file.h"
 #include "ui.h"
 #include "../../common/browser.h"
@@ -36,11 +37,23 @@ static int menu(const char *heading, const char *const *items, unsigned count, u
 }
 
 static void open_with(const char *path, QuickLaunch *launch) {
-    const char *items[] = {L("Default", "默认", "Par défaut"), "nEdit", "nHex", "nTexts", "nSee"};
+    const char *items[] = {
+        L("Default", "默认", "Par défaut"), "nEdit", "nHex", "nTexts", "nSee",
+        L("Choose another program...", "选择其他程序…", "Autre programme…")
+    };
     const char *programs[] = {"", "nedit.tns", "nhex.tns", "nTexts.tns", "nsee.tns"};
-    int choice = menu(L("Open with", "打开方式", "Ouvrir avec"), items, 5, 0);
+    int choice = menu(L("Open with", "打开方式", "Ouvrir avec"), items, sizeof(items) / sizeof(*items), 0);
     if (choice < 0) return;
-    strcpy(launch->program, programs[choice]);
+    if (choice == 5) {
+        char program[FILENAME_MAX];
+        if (!nconfig_pick_file(program)) return;
+        const char *dot = strrchr(program, '.');
+        if (!dot || strcasecmp(dot, ".tns") || !program_file(program)) {
+            nconfig_error(L("Choose an Ndless program.", "请选择 Ndless 程序。", "Choisissez un programme Ndless."));
+            return;
+        }
+        strcpy(launch->program, program);
+    } else strcpy(launch->program, programs[choice]);
     strcpy(launch->path, path);
 }
 
@@ -110,6 +123,10 @@ static const char *scan(char *path, Results *result, unsigned long *bytes) {
         if (!browser_join_path(path + length, FILENAME_MAX - length, "/", item->name)) {
             error = "Path too long";
             break;
+        }
+        if (result && listing_hidden(path)) {
+            path[length] = '\0';
+            continue;
         }
         if (item->is_directory) error = scan(path, result, bytes);
         else if (result) {
@@ -259,6 +276,13 @@ static void create(const char *directory, QuickLaunch *launch) {
 
 void file_tools(enum FileAction action, const char *path, QuickLaunch *launch) {
     launch->path[0] = launch->program[0] = '\0';
+    if (action == FILE_VIEW) {
+        UiCanvas canvas;
+        if (!ui_canvas_open(&canvas)) { nconfig_error("Out of memory"); return; }
+        listing_page(&canvas);
+        ui_canvas_close(&canvas);
+        return;
+    }
     if (action == FILE_RECENT || action == FILE_LAUNCHER) {
         quick_menu(action == FILE_LAUNCHER, launch);
         return;
@@ -268,19 +292,24 @@ void file_tools(enum FileAction action, const char *path, QuickLaunch *launch) {
         nconfig_error("Invalid path");
         return;
     }
+    if (action == FILE_HIDE) {
+        listing_toggle(path);
+        return;
+    }
     if (action == FILE_PROPERTIES) {
         properties(path);
         return;
     }
     struct stat st;
     if (stat(path, &st)) { nconfig_error("Cannot read path"); return; }
-    if (action == FILE_SEARCH || action == FILE_CREATE) {
+    if (action == FILE_SEARCH || action == FILE_CREATE || action == FILE_FOLDERS) {
         char folder[FILENAME_MAX];
         strcpy(folder, path);
         size_t length = strlen(folder);
         if (folder[length - 1] == '/') folder[length - 1] = '\0';
         if (!S_ISDIR(st.st_mode)) browser_parent_directory(folder, root);
         if (action == FILE_SEARCH) search(folder, root, launch);
+        else if (action == FILE_FOLDERS) quick_folders(folder, launch);
         else create(folder, launch);
     } else if (!S_ISREG(st.st_mode)) nconfig_error("Not a file");
     else if (action == FILE_OPEN_WITH) open_with(path, launch);
