@@ -482,12 +482,20 @@ int index_chapter_for_offset(const PageIndex *index, uint32_t offset, int direct
     return 0;
 }
 
-TextPosition index_position_for_line(const PageIndex *index, uint32_t line) {
-    uint32_t lo = 0, hi = index->line_count;
-    if (!index->line_count) return (TextPosition){0, 1};
+static TextPosition line_anchor(const TextPosition *items, uint32_t count, uint32_t line) {
+    uint32_t lo = 0, hi = count;
     while (lo + 1 < hi) {
         uint32_t mid = lo + (hi - lo) / 2;
-        if (index->lines[mid].source_line <= line) lo = mid; else hi = mid;
+        if (items[mid].source_line <= line) lo = mid; else hi = mid;
     }
-    return index->lines[lo];
+    return items[lo];
+}
+
+TextPosition index_position_for_line(const PageIndex *index, uint32_t line) {
+    if (!index->line_count) return (TextPosition){0, 1};
+    TextPosition pos = line_anchor(index->lines, index->line_count, line);
+    if (pos.source_line >= line || !index->page_count) return pos;
+    /* A page on the requested line may start midway through a wrapped paragraph. */
+    TextPosition page = line_anchor(index->pages, index->page_count, line - 1);
+    return page.byte_offset > pos.byte_offset ? page : pos;
 }

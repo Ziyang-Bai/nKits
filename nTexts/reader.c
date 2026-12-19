@@ -24,7 +24,8 @@ struct Reader {
     int ascii_width[128];
     uint16_t wide_chars[256];
     int wide_width[256];
-    TextPosition top;
+    TextPosition top, next_line;
+    int book_saved;
     uint32_t page;
     uint32_t hit_offset;
     uint32_t hit_end;
@@ -85,7 +86,8 @@ static int ensure_index(Reader *r) {
 
 static int save_reader(Reader *r) {
     r->book.progress = r->top;
-    if (!storage_save_book(&r->book, r->data_dir)) {
+    r->book_saved = storage_save_book(&r->book, r->data_dir);
+    if (!r->book_saved) {
         debug_fail_errno("save_reader:book", r->book.path);
         return 0;
     }
@@ -94,7 +96,9 @@ static int save_reader(Reader *r) {
 }
 
 static void save_reader_all(Reader *r) {
-    save_reader(r);
+    if (!r->book_saved || r->book.progress.byte_offset != r->top.byte_offset ||
+        r->book.progress.source_line != r->top.source_line)
+        save_reader(r);
     if (!storage_save_app(r->app, r->data_dir))
         debug_fail_errno("save_reader:app", r->data_dir);
 }
@@ -109,13 +113,18 @@ typedef struct {
     int first, last;
 } HitSpan;
 
-static int wrap_push(uint16_t lines[][UI_LINE_UNITS], HitSpan spans[],
-                     int *line, const uint16_t *buf, int len, HitSpan span) {
-    if (*line >= 32) return 0;
-    memcpy(lines[*line], buf, (len + 1) * sizeof(uint16_t));
-    spans[*line] = span;
-    (*line)++;
-    return 1;
+static void draw_line(Reader *r, int line, uint16_t *buf, int len, HitSpan span) {
+    const UiTheme *t = &ui_themes[r->app->theme];
+    int y = r->layout.margin + line * r->layout.line_height;
+    buf[len] = 0;
+    ui_draw_u16(r->gc, buf, r->layout.margin, y, (gui_gc_Font)r->layout.font_size, t->fg);
+    if (span.left >= 0) {
+        ui_fill(r->gc, r->layout.margin + span.left - 1, y - 1,
+                span.right - span.left + 2, r->layout.line_height, t->highlight_bg);
+        buf[span.last] = 0;
+        ui_draw_u16(r->gc, buf + span.first, r->layout.margin + span.left, y,
+                    (gui_gc_Font)r->layout.font_size, t->highlight_fg);
+    }
 }
 
 static int reader_char_width(Reader *r, uint16_t ch) {
@@ -142,30 +151,28 @@ static int reader_char_width(Reader *r, uint16_t ch) {
 static void draw_page(Reader *r) {
     const UiTheme *t = &ui_themes[r->app->theme];
     TextDecoder d;
-    uint16_t lines[32][UI_LINE_UNITS], linebuf[UI_LINE_UNITS], ch;
-    HitSpan spans[32], span = {-1, 0, 0, 0};
+    uint16_t linebuf[UI_LINE_UNITS], ch;
+    HitSpan span = {-1, 0, 0, 0};
     int line = 0, len = 0, width = 0, maxw = UI_WIDTH - r->layout.margin * 2;
     uint32_t off;
     char status[96];
+    r->next_line.source_line = 0;
     text_decoder_at(&r->text, &d, r->top);
+    gui_gc_begin(r->gc);
+    ui_fill(r->gc, 0, 0, UI_WIDTH, UI_HEIGHT, t->bg);
     while (line < r->layout.lines_per_page && text_next(&d, &ch, &off)) {
         int cw;
-        if (ch == '\r') continue;
-        if (ch == '\n') {
-            linebuf[len] = 0;
-            wrap_push(lines, spans, &line, linebuf, len, span);
-            span = (HitSpan){-1, 0, 0, 0};
-            len = width = 0;
-            continue;
-        }
         if (ch == '\t') ch = ' ';
-        if (ch < 32) continue;
-        cw = reader_char_width(r, ch);
-        if (len && width + cw > maxw) {
-            linebuf[len] = 0;
-            wrap_push(lines, spans, &line, linebuf, len, span);
+        if (ch < 32 && ch != '\n') continue;
+        cw = ch == '\n' ? 0 : reader_char_width(r, ch);
+        if (ch == '\n' || (len && width + cw > maxw)) {
+            draw_line(r, line++, linebuf, len, span);
             span = (HitSpan){-1, 0, 0, 0};
             len = width = 0;
+            if (ch == '\n') {
+                if (!r->next_line.source_line) r->next_line = (TextPosition){d.offset, d.line};
+                continue;
+            }
             if (line >= r->layout.lines_per_page) break;
         }
         if (len + 1 < UI_LINE_UNITS) {
@@ -181,26 +188,7 @@ static void draw_page(Reader *r) {
         }
         width += cw;
     }
-    if (line < r->layout.lines_per_page && len) {
-        linebuf[len] = 0;
-        wrap_push(lines, spans, &line, linebuf, len, span);
-    }
-
-    gui_gc_begin(r->gc);
-    ui_fill(r->gc, 0, 0, UI_WIDTH, UI_HEIGHT, t->bg);
-    for (int i = 0; i < line; ++i) {
-        int y = r->layout.margin + i * r->layout.line_height;
-        ui_draw_u16(r->gc, lines[i], r->layout.margin, y, (gui_gc_Font)r->layout.font_size, t->fg);
-        if (spans[i].left >= 0) {
-            uint16_t saved = lines[i][spans[i].last];
-            ui_fill(r->gc, r->layout.margin + spans[i].left - 1, y - 1,
-                            spans[i].right - spans[i].left + 2, r->layout.line_height, t->highlight_bg);
-            lines[i][spans[i].last] = 0;
-            ui_draw_u16(r->gc, lines[i] + spans[i].first, r->layout.margin + spans[i].left, y,
-                     (gui_gc_Font)r->layout.font_size, t->highlight_fg);
-            lines[i][spans[i].last] = saved;
-        }
-    }
+    if (len) draw_line(r, line, linebuf, len, span);
     gui_gc_setColorRGB(r->gc, (t->muted >> 16) & 255, (t->muted >> 8) & 255, t->muted & 255);
     gui_gc_drawLine(r->gc, 0, UI_FOOTER_Y, UI_WIDTH, UI_FOOTER_Y);
     if (r->search_active) {
@@ -218,35 +206,31 @@ static void draw_page(Reader *r) {
 static void reader_goto(Reader *r, TextPosition pos) {
     if (pos.byte_offset >= r->index.last_visible_end)
         pos = index_position_for_page(&r->index, r->index.page_count - 1);
-    r->top = text_safe_position(&r->text, pos.byte_offset, pos.source_line);
-    r->page = index_page_for_offset(&r->index, r->top.byte_offset);
+    r->top = pos;
+    r->page = index_page_for_offset(&r->index, pos.byte_offset);
+}
+
+static void reader_goto_saved(Reader *r, TextPosition pos) {
+    reader_goto(r, text_safe_position(&r->text, pos.byte_offset, pos.source_line));
 }
 
 static void reader_goto_page(Reader *r, uint32_t page) {
     if (!r->index.page_count) return;
     if (page >= r->index.page_count) page = r->index.page_count - 1;
     r->page = page;
-    r->top = text_safe_position(&r->text, r->index.pages[page].byte_offset,
-                                r->index.pages[page].source_line);
+    r->top = r->index.pages[page];
 }
 
 static TextPosition position_for_line_exact(Reader *r, uint32_t line) {
-    TextPosition pos = index_position_for_line(&r->index, line);
     TextDecoder d;
     uint16_t ch;
-    uint32_t off;
     if (line <= 1) return r->index.pages[0];
+    if (r->next_line.source_line == line) return r->next_line;
+    TextPosition pos = index_position_for_line(&r->index, line);
+    if (pos.source_line == line) return pos;
     text_decoder_at(&r->text, &d, pos);
-    while (d.line < line && text_next(&d, &ch, &off)) {
-        if (ch == '\n' && d.line == line) {
-            pos.byte_offset = d.offset;
-            pos.source_line = d.line;
-            return pos;
-        }
-    }
-    pos.byte_offset = d.offset;
-    pos.source_line = d.line;
-    return pos;
+    while (d.line < line && text_next(&d, &ch, NULL)) {}
+    return (TextPosition){d.offset, d.line};
 }
 
 
@@ -309,7 +293,7 @@ static int manage_bookmarks(Reader *r) {
         const char *actions[] = {L("跳转", "Go to", "Aller à"), L("删除", "Delete", "Supprimer"), L("取消", "Cancel", "Annuler")};
         int ans = choose_list(r->gc, r->app, L("书签操作", "Bookmark action", "Action sur le signet"), actions, 3);
         if (ans == 0) {
-            reader_goto(r, r->book.bookmarks[pick].position);
+            reader_goto_saved(r, r->book.bookmarks[pick].position);
             save_reader(r);
             return 1;
         } else if (ans == 1) {
@@ -525,7 +509,7 @@ static int reader_menu(Reader *r) {
             L("6. 跳转", "6. Go to", "6. Aller à"),
             L("7. 阅读设置", "7. Reader settings", "7. Réglages de lecture"),
             L("8. 文件信息", "8. File info", "8. Infos sur le fichier"),
-            L("9. 返回书库", "9. Return home", "9. Retour à l'accueil"),
+            L("9. 关闭书籍", "9. Close book", "9. Fermer le livre"),
             L("0. 文本编码", "0. Text encoding", "0. Encodage du texte")
         };
         int pick = choose_list_rows(r->gc, r->app, L("功能菜单", "Reader menu", "Menu de lecture"),
@@ -554,7 +538,7 @@ static int reader_menu(Reader *r) {
 
 int open_reader(const char *path, Gc gc, AppState *app, const char *data_dir) {
     Reader r;
-    int key, menu_res, save_pending = 0;
+    int key, menu_res, save_pending = 0, redraw = 1;
     app_log("reader", "open begin %s", path ? path : "(null)");
     memset(&r, 0, sizeof(r));
     r.gc = gc;
@@ -576,12 +560,13 @@ int open_reader(const char *path, Gc gc, AppState *app, const char *data_dir) {
         text_close(&r.text);
         return 0;
     }
-    reader_goto(&r, r.book.progress.byte_offset ? r.book.progress : r.index.pages[0]);
+    reader_goto_saved(&r, r.book.progress);
     app_log("reader", "loop begin page_count=%lu start_offset=%lu",
             (unsigned long)r.index.page_count, (unsigned long)r.top.byte_offset);
     for (;;) {
         TextPosition before;
-        draw_page(&r);
+        if (redraw) draw_page(&r);
+        redraw = 1;
         if (shortcut_hints(gc, app, data_dir, SHORTCUT_READER, r.search_active, 0)) continue;
         key = wait_key(REPEAT_HORIZONTAL | (save_pending ? REPORT_RELEASE : 0));
         /* Save the last position of a held arrow, not every intermediate page. */
@@ -590,8 +575,11 @@ int open_reader(const char *path, Gc gc, AppState *app, const char *data_dir) {
             if (!save_reader(&r)) continue;
             if (!key) key = wait_key(REPEAT_HORIZONTAL);
         }
-        if (!last_key_ctrl &&
-            ((key == 4 && r.page + 1 < r.index.page_count) || (key == 3 && r.page > 0))) {
+        if (!last_key_ctrl && (key == 3 || key == 4)) {
+            if ((key == 3 && !r.page) || (key == 4 && r.page + 1 == r.index.page_count)) {
+                redraw = 0;
+                continue;
+            }
             uint32_t page = key == 4 ? r.page + 1 : r.page - 1;
             uint32_t start = r.index.pages[page].byte_offset;
             uint32_t end = page + 1 < r.index.page_count ?

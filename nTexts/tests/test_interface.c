@@ -49,8 +49,6 @@ static uint16_t input_value[16];
 static int gc_token;
 static Gc gc = &gc_token;
 static const char *documents = ".";
-static char opened_path[512];
-static unsigned opened_count;
 static UiLanguage selected_language = UI_ENGLISH;
 static UiLanguage os_language = UI_ENGLISH;
 
@@ -179,17 +177,6 @@ int show_1numeric_input(const char *title, const char *message, const char *labe
                         int *value, int minimum, int maximum) {
     (void)title; (void)message; (void)label; (void)value; (void)minimum; (void)maximum;
     return 0;
-}
-
-int __real_open_reader(const char *path, Gc canvas, AppState *app, const char *directory);
-int __wrap_open_reader(const char *path, Gc canvas, AppState *app, const char *directory) {
-    BookState book = {0};
-    (void)canvas; (void)directory;
-    snprintf(opened_path, sizeof(opened_path), "%s", path);
-    ++opened_count;
-    snprintf(book.path, sizeof(book.path), "%s", path);
-    storage_touch_recent(app, &book);
-    return 1;
 }
 
 static void start(const int *events, unsigned count) {
@@ -484,26 +471,70 @@ static int reading(const char *directory) {
     debug_set_runtime(gc, &app, SCR_320x240_565);
     start(events, 3);
     hold_ms[0] = hold_ms[1] = 450;
-    CHECK(__real_open_reader(path, gc, &app, data_dir));
+    CHECK(open_reader(path, gc, &app, data_dir));
     CHECK(key_pos == key_count && frame_count >= 5);
     CHECK(text_is(&frames[frame_count - 3].text[0], "20"));
     CHECK(text_is(&frames[frame_count - 1].text[0], "22"));
     start(events + 2, 1);
-    CHECK(__real_open_reader(path, gc, &app, data_dir));
+    CHECK(open_reader(path, gc, &app, data_dir));
     CHECK(text_is(&frames[0].text[0], "22"));
+
+    static const int search[] = {KEY_NSPIRE_F, KEY_NSPIRE_ESC, KEY_NSPIRE_B,
+                                 KEY_NSPIRE_ESC, KEY_NSPIRE_ESC};
+    TextFile text;
+    BookState book;
+    app.theme = 2;
+    input_accepted = 1;
+    ui_utf8_to_u16("22", input_value, 16);
+    start(search, sizeof(search) / sizeof(search[0]));
+    CHECK(open_reader(path, gc, &app, data_dir) && key_pos == key_count);
+    CHECK(text_is(&frames[1].text[3], "22") && frames[1].text[3].color == ui_themes[2].highlight_fg);
+    CHECK(text_is(&frames[2].text[3], "23") && frames[2].text[3].color == ui_themes[2].fg);
+    CHECK(text_open(&text, path) && storage_load_book(&book, &text, data_dir));
+    text_close(&text);
+    CHECK(book.bookmark_count == 1 && book.bookmarks[0].position.source_line == 21);
+    CHECK(book.bookmarks[0].position.byte_offset == book.progress.byte_offset);
+    return 1;
+}
+
+static int wrapped_lines(const char *directory) {
+    static const int events[] = {KEY_NSPIRE_RIGHT, KEY_NSPIRE_DOWN, KEY_NSPIRE_UP,
+        KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_ESC};
+    char path[512], data_dir[512];
+    AppState app;
+    FILE *file;
+    CHECK(storage_init(data_dir, sizeof(data_dir)));
+    CHECK(browser_join_path(path, sizeof(path), directory, "wrapped.txt"));
+    file = fopen(path, "wb");
+    CHECK(file && fputs("first\r\nstart", file) >= 0);
+    for (int i = 0; i < 900; ++i) CHECK(fputc('x', file) != EOF);
+    CHECK(fputs("\r\n中文\r\nlast", file) >= 0 && fclose(file) == 0);
+    storage_app_defaults(&app);
+    app.shortcut_hints_disabled = 1;
+    app.font_choice = 0;
+    debug_set_runtime(gc, &app, SCR_320x240_565);
+    start(events, sizeof(events) / sizeof(events[0]));
+    char_width = 8;
+    CHECK(open_reader(path, gc, &app, data_dir));
+    CHECK(key_pos == key_count && frame_count >= 6);
+    CHECK(frames[frame_count - 5].text[0].text[0] == 'x');
+    CHECK(text_is(&frames[frame_count - 4].text[0], "中文"));
+    CHECK(frames[frame_count - 3].text[0].text[0] == 's');
+    CHECK(text_is(&frames[frame_count - 2].text[0], "中文"));
+    CHECK(text_is(&frames[frame_count - 1].text[0], "last"));
     return 1;
 }
 
 static int home_position(const char *directory) {
     static const int browse[] = {KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_ENTER,
         KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN,
-        KEY_NSPIRE_ENTER, KEY_NSPIRE_ESC};
+        KEY_NSPIRE_ENTER, KEY_NSPIRE_ESC, KEY_NSPIRE_ESC};
     static const int settings[] = {KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_0,
         KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN,
-        KEY_NSPIRE_ENTER, KEY_NSPIRE_ESC};
+        KEY_NSPIRE_ENTER, KEY_NSPIRE_ESC, KEY_NSPIRE_ESC};
     static const int recent[] = {KEY_NSPIRE_DOWN, KEY_NSPIRE_0,
         KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN, KEY_NSPIRE_DOWN,
-        KEY_NSPIRE_ENTER, KEY_NSPIRE_ESC};
+        KEY_NSPIRE_ENTER, KEY_NSPIRE_ESC, KEY_NSPIRE_ESC};
     const int *events[] = {browse, settings, recent};
     const unsigned counts[] = {sizeof(browse) / sizeof(browse[0]),
         sizeof(settings) / sizeof(settings[0]), sizeof(recent) / sizeof(recent[0])};
@@ -519,7 +550,7 @@ static int home_position(const char *directory) {
     for (char name = 'a'; name <= 'c'; ++name) {
         snprintf(path, sizeof(path), "%s/%c.txt", root, name);
         fp = fopen(path, "wb");
-        CHECK(fp && fputs("book", fp) >= 0 && fclose(fp) == 0);
+        CHECK(fp && fprintf(fp, "book %c\nnext", name) > 0 && fclose(fp) == 0);
     }
     for (unsigned i = 0; i < 3; ++i) {
         storage_app_defaults(&app);
@@ -529,22 +560,23 @@ static int home_position(const char *directory) {
         CHECK(browser_join_path(app.recents[0].path, sizeof(app.recents[0].path), root, "a.txt"));
         CHECK(browser_join_path(app.recents[1].path, sizeof(app.recents[1].path), root, "b.txt"));
         CHECK(storage_save_app(&app, data_dir));
-        opened_count = 0;
         start(events[i], counts[i]);
         CHECK(ntexts_app_main(1, argv) == 0 && key_pos == key_count);
-        snprintf(path, sizeof(path), "%s/c.txt", root);
-        CHECK(opened_count == 1 && !strcmp(opened_path, path));
+        CHECK(text_is(&frames[frame_count - 2].text[0], "book c"));
         CHECK(highlighted(frame_count - 1, labels[i]));
     }
     {
         char *direct_argv[] = {"nTexts.tns", path, NULL};
-        static const int back[] = {KEY_NSPIRE_ESC};
+        static const int direct[] = {KEY_NSPIRE_DOWN, KEY_NSPIRE_ESC};
+        static const int resume[] = {KEY_NSPIRE_ENTER, KEY_NSPIRE_ESC, KEY_NSPIRE_ESC};
         snprintf(path, sizeof(path), "%s/c.txt", root);
-        opened_count = 0;
-        start(back, 1);
-        CHECK(ntexts_app_main(2, direct_argv) == 0);
-        CHECK(opened_count == 1 && !strcmp(opened_path, path));
-        CHECK(frame_count == 0 && key_pos == 0);
+        start(direct, 2);
+        CHECK(ntexts_app_main(2, direct_argv) == 0 && key_pos == key_count);
+        CHECK(text_is(&frames[frame_count - 1].text[0], "next"));
+        start(resume, 3);
+        CHECK(ntexts_app_main(1, argv) == 0 && key_pos == key_count);
+        CHECK(text_is(&frames[frame_count - 2].text[0], "next"));
+        CHECK(text_is(&frames[frame_count - 1].text[0], "nTexts"));
     }
     documents = directory;
     return 1;
@@ -633,7 +665,8 @@ int main(int argc, char **argv) {
     documents = argv[1];
     if (!messages() || !errors() || !hints(argv[1]) || !inputs() ||
         !list_position() || !settings_position(argv[1]) || !directories(argv[1]) ||
-        !reading(argv[1]) || !home_position(argv[1]) || !home_actions(argv[1]) || !fatal()) return 1;
+        !reading(argv[1]) || !wrapped_lines(argv[1]) || !home_position(argv[1]) ||
+        !home_actions(argv[1]) || !fatal()) return 1;
     puts("nTexts interface tests passed");
     return 0;
 }

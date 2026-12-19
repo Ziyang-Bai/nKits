@@ -70,7 +70,7 @@ $(INTERFACE_TEST): $(INTERFACE_TEST_SOURCES) $(INTERFACE_TEST_HEADERS)
 	mkdir -p .build/tests
 	$(HOST_CC) $(HOST_CFLAGS) -ffunction-sections -fdata-sections -Dsignal=interface_test_signal \
 		-Itests/interface_fakes -I../common/tests -I. $(INTERFACE_TEST_SOURCES) \
-		-Wl,--gc-sections,--wrap=open_reader -o $@
+		-Wl,--gc-sections -o $@
 
 clean:
 	rm -rf .build

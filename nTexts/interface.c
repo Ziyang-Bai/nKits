@@ -279,7 +279,8 @@ static const char *const help_lines[][3] = {
     {"Left/Right\tTurn pages", "左右\t翻页", "Gauche/Droite\tChanger de page"},
     {"Up/Down\tMove by source lines", "上下\t按物理行移动", "Haut/Bas\tSe déplacer par ligne source"},
     {"Ctrl+Up/Down\tStart/end of text", "Ctrl+上/下\t文本开头／结尾", "Ctrl+Haut/Bas\tDébut/fin du texte"},
-    {"Esc\tHome; progress auto-saved", "Esc\t主页；进度自动保存", "Échap\tAccueil ; progression sauvée"},
+    {"Esc\tSave and return home", "Esc\t保存进度并回主页", "Échap\tEnregistrer et revenir à l'accueil"},
+    {"Documents: Esc\tSave and exit nTexts", "系统文档：Esc\t保存进度并退出 nTexts", "Documents : Échap\tEnregistrer et quitter nTexts"},
     {"Menu\tReading actions / Settings", "Menu\t阅读操作／设置", "Menu\tActions de lecture / Réglages"},
     {"Reader Menu: 0\tBook encoding", "阅读 Menu：0\t单本编码", "Menu lecture : 0\tEncodage du livre"},
     {"Encodings\tAutomatic / UTF-8 / GB18030", "编码\t自动／UTF-8／GB18030", "Encodages\tAuto / UTF-8 / GB18030"},
@@ -375,7 +376,7 @@ int shortcut_hints(Gc gc, AppState *app, const char *data_dir,
         lines[5] = L("B\t添加当前位置书签", "B\tBookmark this position", "B\tAjouter un signet ici");
         lines[6] = L("G\t跳转", "G\tGo to", "G\tAller à");
         lines[7] = L("Menu\t功能与设置", "Menu\tActions and settings", "Menu\tActions et réglages");
-        lines[8] = L("Esc\t主页；进度自动保存", "Esc\tHome; progress auto-saved", "Échap\tAccueil ; progression sauvée");
+        lines[8] = L("Esc\t保存进度并关闭书籍", "Esc\tSave and close book", "Échap\tEnregistrer et fermer");
         count = 9;
     }
     app_log("hints", "show context=%lu manual=%d search=%d",

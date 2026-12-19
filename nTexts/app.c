@@ -49,7 +49,7 @@ int ntexts_app_main(int argc, char **argv) {
     app_log("startup", "app loaded recents=%lu history=%lu theme=%d",
             (unsigned long)app.recent_count, (unsigned long)app.history_count, app.theme);
     if (app.theme < 0 || app.theme > 2) app.theme = 0;
-    if (argc > 1) {
+    if (argc > 1 && argv[1] && *argv[1]) {
         app_log("startup", "open argv path=%s", argv[1]);
         open_reader(argv[1], gc, &app, data_dir);
         lcd_init(SCR_TYPE_INVALID);
