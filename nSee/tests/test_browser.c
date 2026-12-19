@@ -17,7 +17,9 @@ const UiTheme ui_themes[3] = {{0}};
 static int choices[4], menu_calls;
 static unsigned initial_choices[4];
 static UiLanguage language;
-static const char *menu_exit, *selected_name;
+static const char *documents;
+static const char *menu_exit;
+static char selected_name[256];
 static uint16_t screen[UI_WIDTH * UI_HEIGHT];
 static uint64_t keys[128];
 static unsigned key_count = 1, key_pos, key_ms;
@@ -48,6 +50,13 @@ void ui_information(const char *program, const char *description,
                     const char *license, bool about) {
     (void)program; (void)description; (void)help; (void)count; (void)license; (void)about;
 }
+UiLanguage ui_language_init(void) { return language = UI_ENGLISH; }
+bool nl_isstartup(void) { return false; }
+const char *get_documents_dir(void) { return documents; }
+int lcd_init(scr_type_t mode) { (void)mode; return 1; }
+void show_msgbox(const char *heading, const char *body) { (void)heading; (void)body; }
+bool ui_canvas_open(UiCanvas *canvas) { (void)canvas; return true; }
+void ui_canvas_close(UiCanvas *canvas) { (void)canvas; }
 void ui_canvas_begin(UiCanvas *canvas) { (void)canvas; }
 void ui_canvas_end(UiCanvas *canvas) { (void)canvas; }
 uint16_t *ui_canvas_pixels(const UiCanvas *canvas) { (void)canvas; return screen; }
@@ -82,7 +91,7 @@ void ui_draw_row_text(Gc gc, const char *text, int x, int y, int width, gui_gc_F
 }
 void ui_draw_file_row(Gc gc, const UiTheme *t, int y, const char *name, bool directory, bool selected) {
     (void)gc; (void)t; (void)y; (void)directory;
-    if (selected) selected_name = name;
+    if (selected) snprintf(selected_name, sizeof(selected_name), "%s", name);
 }
 int ui_draw_wrapped(Gc gc, const char *text, int x, int y, int width, gui_gc_Font font, int color) {
     (void)gc; (void)text; (void)x; (void)y; (void)width; (void)font; (void)color;
@@ -178,7 +187,7 @@ static bool directories(const char *root) {
     home(&app);
     CHECK(menu_calls == 2 && initial_choices[1] == 0);
     CHECK(!strcmp(app.directory, directory) && app.selected == 10 && app.top == 3);
-    CHECK(selected_name && !strcmp(selected_name, "D10"));
+    CHECK(!strcmp(selected_name, "D10"));
     hold(KEY(2), 450);
     hold(KEY(DOWN), 100);
     hold(KEY(ESC), 25);
@@ -217,6 +226,54 @@ static bool navigation(void) {
     hold(KEY(ESC), 25);
     CHECK(!view_image(&app, &image, "wide.png", false, false, &(KeyRepeat){0}));
     CHECK(screen[(VIEW_TOP + VIEW_HEIGHT / 2 - 1) * UI_WIDTH + UI_WIDTH / 2] == 1200 + 2 * UI_WIDTH);
+    return true;
+}
+
+static bool image_exit(const char *root) {
+    App app = {0};
+    char a[PATH_SIZE], b[PATH_SIZE], path[PATH_SIZE];
+    char *argv[] = {"nsee.tns", a, NULL};
+    documents = root;
+    CHECK(copy_path(app.documents, root));
+    CHECK(join_path(a, root, "a.png.tns") && write_file(a, "a"));
+    CHECK(join_path(b, root, "b.png.tns") && write_file(b, "b"));
+
+    menu_calls = 0;
+    hold(KEY(RP), 25);
+    hold(KEY(ESC), 25);
+    CHECK(nsee_main(2, argv) == 0 && menu_calls == 0);
+    load_last(&app);
+    CHECK(!strcmp(app.last, b));
+
+    argv[1] = "not-an-image.txt.tns";
+    hold(KEY(ESC), 25);
+    CHECK(nsee_main(2, argv) == 0 && menu_calls == 0);
+    argv[1] = a;
+    choices[0] = 1;
+    choices[1] = 5;
+    hold(KEY(ESC), 25);
+    CHECK(nsee_main(1, argv) == 0 && menu_calls == 2 && initial_choices[1] == 1);
+
+    menu_calls = 0;
+    choices[0] = 0;
+    hold(KEY(DOWN), 25);
+    hold(KEY(ENTER), 25);
+    hold(KEY(ESC), 25);
+    CHECK(nsee_main(1, argv) == 0 && menu_calls == 2 && initial_choices[1] == 0);
+    load_last(&app);
+    CHECK(!strcmp(app.last, a));
+
+    menu_calls = 0;
+    choices[0] = 7;
+    selected_name[0] = 0;
+    hold(KEY(MENU), 25);
+    hold(KEY(ESC), 25);
+    CHECK(nsee_main(2, argv) == 0 && menu_calls == 2);
+    CHECK(!strcmp(selected_name, "a.png.tns"));
+
+    CHECK(remove(a) == 0 && remove(b) == 0 && remove(app.config) == 0);
+    CHECK(join_path(path, root, "ndless/nkits") && rmdir(path) == 0);
+    CHECK(join_path(path, root, "ndless") && rmdir(path) == 0);
     return true;
 }
 
@@ -264,7 +321,7 @@ int main(void) {
     char root[] = "/tmp/nsee-browser-XXXXXX";
     if (!mkdtemp(root)) return 1;
     if (!configuration(root) || !directories(root) || !navigation() ||
-        !menus() || !homes() || rmdir(root)) return 1;
+        !image_exit(root) || !menus() || !homes() || rmdir(root)) return 1;
     puts("nSee browser tests passed");
     return 0;
 }

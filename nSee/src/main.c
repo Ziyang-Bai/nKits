@@ -234,7 +234,8 @@ static const char *const help_lines[][3] = {
     {"F\tToggle fullscreen", "F\t切换全屏", "F\tBasculer le plein écran"},
     {"(\tPrevious image in folder", "(\t本目录上一张", "(\tImage précédente du dossier"},
     {")\tNext image in folder", ")\t本目录下一张", ")\tImage suivante du dossier"},
-    {"Esc\tReturn to browser", "Esc\t返回浏览", "Échap\tRetour aux dossiers"},
+    {"Esc\tReturn home", "Esc\t返回主页", "Échap\tRetour à l'accueil"},
+    {"Documents: Esc\tExit nSee", "系统文档：Esc\t退出 nSee", "Documents : Échap\tQuitter nSee"},
     {"Menu\tActions, help and about", "Menu\t操作、帮助和关于", "Menu\tActions, aide et crédits"},
     {"Formats\tJPEG, PNG, BMP/DIB", "格式\tJPEG、PNG、BMP/DIB", "Formats\tJPEG, PNG, BMP/DIB"},
     {"Filenames\tNormal names accepted", "文件名\t支持普通文件名", "Noms de fichiers\tNoms normaux acceptés"},
@@ -376,6 +377,8 @@ static void draw_image(App *app, const Image *image, View *view, const char *pat
     present(app);
 }
 
+enum { VIEW_CLOSE = 0, VIEW_BROWSER = 2, VIEW_ERROR };
+
 static int view_menu(App *app, const Image *image, View *view) {
     unsigned selected = 8;
     for (;;) {
@@ -400,7 +403,7 @@ static int view_menu(App *app, const Image *image, View *view) {
             case 4: return 1;
             case 5: information(false); continue;
             case 6: information(true); continue;
-            case 7: return 2;
+            case 7: return VIEW_BROWSER;
         }
         clamp_view(image, view);
         return 0;
@@ -416,13 +419,13 @@ static int view_image(App *app, const Image *image, const char *path, bool previ
     view.zoom = fit_zoom(image, &view);
     for (unsigned elapsed = 0; ; elapsed = 25) {
         if (dirty) { draw_image(app, image, &view, path); dirty = false; }
-        if (isKeyPressed(KEY_NSPIRE_ESC)) { wait_no_key_pressed(); return 0; }
+        if (isKeyPressed(KEY_NSPIRE_ESC)) { wait_no_key_pressed(); return VIEW_CLOSE; }
         int key = isKeyPressed(KEY_NSPIRE_LP) ? -1 : isKeyPressed(KEY_NSPIRE_RP) ? 1 : 0;
         int direction = key_repeat(images, key, true, elapsed) ? key : 0;
         if (isKeyPressed(KEY_NSPIRE_MENU)) {
             int result = view_menu(app, image, &view);
             *images = (KeyRepeat){0};
-            if (result == 2) return 0;
+            if (result == VIEW_BROWSER) return VIEW_BROWSER;
             direction = result;
             dirty = true;
         } else if (isKeyPressed(KEY_NSPIRE_F)) {
@@ -499,7 +502,7 @@ static int open_image(App *app, const char *path, bool previous, bool next, KeyR
         else if (error && !strcmp(error, "Unsupported image format"))
             error = L("Unsupported image format", "不支持的图片格式。", "Format d'image non pris en charge.");
         notice(app, error ? error : L("Cannot open image.", "无法打开图片。", "Impossible d'ouvrir l'image."));
-        return 0;
+        return VIEW_ERROR;
     }
     save_last(app, path);
     int direction = view_image(app, &image, path, previous, next, images);
@@ -516,21 +519,21 @@ static void select_name(App *app, const char *name) {
         }
 }
 
-static void browse_images(App *app, size_t index) {
+static int browse_images(App *app, size_t index) {
     KeyRepeat images = {0};
     for (;;) {
         char path[PATH_SIZE];
         if (!join_path(path, app->directory, app->entries[index].name)) {
             notice(app, L("Path is too long.", "路径过长。", "Chemin trop long."));
-            return;
+            return VIEW_ERROR;
         }
         app->selected = index + has_parent(app);
         bool previous = index && !app->entries[index - 1].directory;
         bool next = index + 1 < app->count;
         int direction = open_image(app, path, previous, next, &images);
-        if (!direction) return;
         if (direction < 0) --index;
-        else ++index;
+        else if (direction == 1) ++index;
+        else return direction;
     }
 }
 
@@ -637,7 +640,7 @@ static void browser(App *app) {
                             copy_path(app->directory, path);
                             load_directory(app);
                         } else notice(app, L("Path is too long.", "路径过长。", "Chemin trop long."));
-                    } else browse_images(app, index);
+                    } else if (browse_images(app, index) == VIEW_CLOSE) return;
                 }
                 break;
             }
@@ -646,17 +649,18 @@ static void browser(App *app) {
     }
 }
 
-static void open_path(App *app, const char *path) {
+static bool open_path(App *app, const char *path) {
     char absolute[PATH_SIZE], name[256];
     char *slash;
+    int result;
     if (!(path[0] == '/' ? copy_path(absolute, path) : join_path(absolute, app->documents, path))) {
         notice(app, L("Path is too long.", "路径过长。", "Chemin trop long."));
-        return;
+        return false;
     }
     normalize_path(absolute);
     if (!image_name(absolute) || strlen(base_name(absolute)) >= sizeof(name)) {
         notice(app, L("Choose a JPEG, PNG or BMP/DIB image.", "请选择 JPEG、PNG 或 BMP/DIB 图片。", "Choisir une image JPEG, PNG ou BMP/DIB."));
-        return;
+        return false;
     }
     strcpy(name, base_name(absolute));
     copy_path(app->directory, absolute);
@@ -668,9 +672,11 @@ static void open_path(App *app, const char *path) {
     if (app->selected >= (size_t)has_parent(app) &&
         app->selected - has_parent(app) < app->count &&
         !strcmp(app->entries[app->selected - has_parent(app)].name, name))
-        browse_images(app, app->selected - has_parent(app));
-    else open_image(app, absolute, false, false, &(KeyRepeat){0});
+        result = browse_images(app, app->selected - has_parent(app));
+    else result = open_image(app, absolute, false, false, &(KeyRepeat){0});
+    if (result != VIEW_BROWSER) return false;
     browser(app);
+    return true;
 }
 
 static void home(App *app) {
@@ -733,11 +739,12 @@ int main(int argc, char *argv[]) {
         show_msgbox(title, L("Cannot open display.", "无法打开显示界面。", "Affichage indisponible."));
         return 1;
     }
+    bool show_home = true;
     if (argc > 1 && argv[1] && *argv[1]) {
         wait_no_key_pressed();
-        open_path(&app, argv[1]);
+        show_home = open_path(&app, argv[1]);
     }
-    home(&app);
+    if (show_home) home(&app);
     free(app.entries);
     ui_canvas_close(&app.canvas);
     wait_no_key_pressed();
