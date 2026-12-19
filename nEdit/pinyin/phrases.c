@@ -46,8 +46,9 @@ bool pinyin_phrase_add(PinyinPhrases *list, PinyinPhrase phrase) {
 }
 
 static bool read_phrases(PinyinPhrases *list, FILE *file) {
-    char row[sizeof(PinyinPhrase) + 2];
+    char row[sizeof(PinyinPhrase) + 5];
     size_t length = 0;
+    bool first = true;
     for (;;) {
         int c = fgetc(file);
         if (c != '\n' && c != EOF) {
@@ -55,6 +56,11 @@ static bool read_phrases(PinyinPhrases *list, FILE *file) {
             row[length++] = (char)c;
             continue;
         }
+        if (first && length >= 3 && !memcmp(row, "\xef\xbb\xbf", 3)) {
+            length -= 3;
+            memmove(row, row + 3, length);
+        }
+        first = false;
         if (length && row[length - 1] == '\r') --length;
         if (length) {
             row[length] = '\0';
@@ -72,15 +78,23 @@ static bool read_phrases(PinyinPhrases *list, FILE *file) {
     }
 }
 
+static bool load(PinyinPhrases *list, const char *path, bool optional) {
+    FILE *file = fopen(path, "rb");
+    if (!file) return optional && errno == ENOENT;
+    unsigned count = list->count;
+    bool ok = read_phrases(list, file);
+    if (fclose(file)) ok = false;
+    if (!ok) list->count = count;
+    return ok;
+}
+
+bool pinyin_phrases_import(PinyinPhrases *list, const char *path) {
+    return load(list, path, false);
+}
+
 bool pinyin_phrases_load(PinyinPhrases *list, const char *documents) {
     char path[FILENAME_MAX];
     list->count = 0;
-    if (!browser_join_path(path, sizeof(path), config_documents(documents),
-                           "ndless/nkits/" PINYIN_PHRASE_FILE)) return false;
-    FILE *file = fopen(path, "rb");
-    if (!file) return errno == ENOENT;
-    bool ok = read_phrases(list, file);
-    if (fclose(file)) ok = false;
-    if (!ok) list->count = 0;
-    return ok;
+    return browser_join_path(path, sizeof(path), config_documents(documents),
+                             "ndless/nkits/" PINYIN_PHRASE_FILE) && load(list, path, true);
 }

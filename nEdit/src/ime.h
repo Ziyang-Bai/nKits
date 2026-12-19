@@ -30,6 +30,5 @@ typedef struct {
 /* The module returns 1 on Flag, 0 when the document closes, or -1 on failure. */
 int ime_run(const char *directory, ImeHost *host);
 bool ime_available(const char *directory);
-bool ime_send(const char *directory, char *text, size_t length, UiLanguage language);
 
 #endif

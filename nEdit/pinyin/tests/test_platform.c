@@ -14,7 +14,7 @@
 } while (0)
 
 #define ROM_ADDRESS 0x10000000u
-#define ROM_SIZE 0xc00000u
+#define ROM_SIZE 0xd40000u
 #define JUMP 0xe51ff004u
 
 typedef struct {
@@ -58,7 +58,7 @@ static unsigned char *undo;
 static const Native *native;
 static ImePlatform *platform;
 static uint64_t editor[40], entry[32], other_editor[40];
-static int root, other_root, options;
+static int root, other_root, options[2];
 static void *live_root, *live_focus;
 static bool change_epoch;
 static uint16_t document[32];
@@ -81,6 +81,10 @@ unsigned int nl_ndless_rev(void) { return revision; }
 
 void ime_event_entry(void) {}
 void ime_rollback_entry(void) {}
+void ime_glyph_entry(void) {}
+void ime_copy_entry(void) {}
+uint32_t ime_glyph_resume;
+void clear_cache(void) { CHECK(lock_depth == 1); }
 
 unsigned resident_lock(void) {
     CHECK(lock_depth++ == 0);
@@ -246,6 +250,87 @@ static void test_open(const Native *profile) {
     unchanged();
 }
 
+static void test_glyphs(const Native *profile) {
+    seed(profile);
+    ImePlatform p = {0};
+    const char *error;
+    CHECK(ime_platform_open(&p, &losses, lost, &error));
+    unsigned delta = profile == &cas ? 0 : 0x1020;
+    unsigned fonts = profile == &cas ? 0 : 0x68970;
+    unsigned pen = profile == &cas ? 0x11493190 : 0x11429988;
+    uint32_t *draw = words(0x103df380 - delta);
+    uint32_t original_draw[] = {0xe92d4070, 0xe3510000, 0x13510003, 0xe1a04001};
+    memcpy(draw, original_draw, sizeof(original_draw));
+    words(0x103d2ae0 - delta)[0] = 0xe59f2078;
+    words(0x103d2ae0 - delta)[0x84 / 4] = pen;
+    words(0x103dfbe8 - delta)[0] = 0xe92d4ff0;
+    words(0x103dfbe8 - delta)[0xa8 / 4] = pen;
+    words(0x103dfd78 - delta)[0] = 0xe59fc204;
+    words(0x103dfd78 - delta)[1] = 0xe92d40f0;
+    words(0x10c632f8 - fonts)[3] = 0x687a;
+    words(0x10d3af5c - fonts)[3] = 0x313172;
+    memcpy(original, rom, ROM_SIZE);
+    CHECK(ime_platform_glyphs(&p, true));
+    CHECK(ime_platform_glyphs(&p, true));
+    CHECK(ime_platform_glyphs(&p, false));
+    unchanged();
+    draw[1] ^= 1;
+    memcpy(original, rom, ROM_SIZE);
+    CHECK(!ime_platform_glyphs(&p, true));
+    unchanged();
+}
+
+int ime_platform_copy(const char *text, size_t length, const uint16_t *mime);
+static int copy_result;
+static unsigned copies;
+
+static int add(const char *text, size_t length, const uint16_t *mime) {
+    CHECK(text && length && mime);
+    return copy_result;
+}
+
+static void copied(void *context, const char *text, size_t length) {
+    CHECK(context == &losses && length == 3 && !memcmp(text, "中", length));
+    ++copies;
+}
+
+static void test_clipboard(const Native *profile) {
+    seed(profile);
+    ImePlatform p = {0};
+    const char *error;
+    CHECK(ime_platform_open(&p, &losses, lost, &error));
+    uintptr_t offset = profile == &cas ? 0 : 0x119c;
+    uint32_t *get = words(0x105edfa0 - offset), *publish = words(0x105ee21c - offset);
+    uint32_t *finish = words(0x105ee20c - offset), *clear = words(0x105ee2f8 - offset);
+    uint32_t getter[] = {0xe92d4ff0, 0xe59f512c, 0xe24dd00c};
+    uint32_t setter[] = {0xe92d47f0, 0xe1a09000, 0xe24dd010, 0xe1a00002};
+    uint32_t end[] = {0xe92d4008, profile == &cas ? 0xebea8d3a : 0xebea9290, 0xe3a00000};
+    uint32_t reset[] = {0xe92d41f0, 0xe59f6190, 0xe59f4190};
+    memcpy(get, getter, sizeof(getter));
+    memcpy(publish, setter, sizeof(setter));
+    memcpy(finish, end, sizeof(end));
+    memcpy(clear, reset, sizeof(reset));
+    memcpy(original, rom, ROM_SIZE);
+    CHECK(ime_platform_clipboard(&p, true));
+    CHECK(publish[0] == JUMP && publish[1] == (uint32_t)(uintptr_t)ime_copy_entry);
+    p.add = add;
+    p.copied = copied;
+    uint16_t plain[] = {'t','e','x','t','/','p','l','a','i','n',0};
+    uint16_t image[] = {'i','m','a','g','e',0};
+    copy_result = -1;
+    copies = 0;
+    CHECK(ime_platform_copy("中", 3, plain) == -1 && !copies);
+    copy_result = 0;
+    CHECK(!ime_platform_copy("xyz", 3, image) && !copies);
+    CHECK(!ime_platform_copy("中", 3, plain) && copies == 1);
+    CHECK(ime_platform_clipboard(&p, false));
+    unchanged();
+    finish[1] ^= 4;
+    CHECK(!ime_platform_clipboard(&p, true));
+    finish[1] ^= 4;
+    unchanged();
+}
+
 static void test_unsupported(const Native *profile) {
     for (unsigned i = 0; i < 7; ++i) {
         seed(profile);
@@ -354,7 +439,7 @@ static void open_mock(ImePlatform *p, const Native *profile) {
     pointer(editor, 0x64, &options);
     pointer(other_editor, 0x64, &options);
     pointer(entry, 0xd8, editor);
-    options = 0;
+    options[0] = 0;
     live_root = &root;
     live_focus = editor;
     change_epoch = false;
@@ -392,11 +477,14 @@ static void test_target(const Native *profile) {
     CHECK(!ime_platform_target(&p, &target));
     *words((uintptr_t)editor) = profile->d2;
     live_focus = editor;
-    options = 1;
+    options[0] = 1;
     CHECK(!ime_platform_target(&p, &target));
-    options = -1;
+    options[0] = -1;
     CHECK(!ime_platform_target(&p, &target));
-    options = 0;
+    options[0] = 0;
+    options[1] = 1;
+    CHECK(!ime_platform_target(&p, &target));
+    options[1] = 0;
     pointer(editor, 0x64, NULL);
     CHECK(!ime_platform_target(&p, &target));
     pointer(editor, 0x64, &options);
@@ -417,6 +505,44 @@ static void test_target(const Native *profile) {
     CHECK(!p.watched);
     ime_platform_watch(&p, NULL);
     CHECK(!p.watched);
+}
+
+static void test_status(const Native *profile) {
+    ImePlatform p;
+    open_mock(&p, profile);
+    uintptr_t slot = profile == &cas ? 0x113d0eccu : 0x113676ccu;
+    void *page = (void *)(slot & ~(uintptr_t)0xfff);
+    CHECK(mmap(page, 4096, PROT_READ | PROT_WRITE, MAP_PRIVATE | MAP_ANONYMOUS |
+               MAP_FIXED_NOREPLACE, -1, 0) == page);
+    unsigned x, y;
+    CHECK(!ime_platform_status(&p, &x, &y));
+    uint32_t *app = words(0x10bea000u), *icon = words(0x10beb000u), *bar = words(0x10bec000u);
+    *words(slot) = (uintptr_t)app;
+    CHECK(!ime_platform_chinese(&p));
+    app[0x700 / 4] = 1;
+    CHECK(ime_platform_chinese(&p));
+    CHECK(!ime_platform_status(&p, &x, &y));
+    app[0x6cc / 4] = (uintptr_t)icon;
+    icon[0] = profile == &cas ? 0x10bd1e84u : 0x10b6942cu;
+    icon[1] = 4;
+    icon[2] = 2;
+    icon[3] = icon[4] = 18;
+    icon[0x28 / 4] = (uintptr_t)bar;
+    icon[0xf0 / 4] = 0x13c;
+    icon[0xf4 / 4] = 0x73797374;
+    bar[1] = 280;
+    CHECK(ime_platform_status(&p, &x, &y) && x == 284 && y == 2);
+    bar[1] = 0;
+    bar[2] = 1;
+    icon[1] = 258;
+    icon[0xf0 / 4] = 0x19a;
+    CHECK(ime_platform_status(&p, &x, &y) && x == 258 && y == 3);
+    icon[0xf0 / 4] = 0x62;
+    CHECK(!ime_platform_status(&p, &x, &y));
+    icon[0xf0 / 4] = 0x19b;
+    icon[1] = 303;
+    CHECK(!ime_platform_status(&p, &x, &y));
+    CHECK(!munmap(page, 4096));
 }
 
 static void expect_document(unsigned copies, bool nested) {
@@ -470,9 +596,9 @@ static void test_submit(const Native *profile) {
     stale = submitted;
     stale.root = &other_root;
     CHECK(ime_platform_submit(&p, &stale, candidate) == IME_SUBMIT_LOST);
-    options = 1;
+    options[0] = 1;
     CHECK(ime_platform_submit(&p, &submitted, candidate) == IME_SUBMIT_LOST);
-    options = 0;
+    options[0] = 0;
     words(profile->rollback)[0] ^= 1;
     CHECK(ime_platform_submit(&p, &submitted, candidate) == IME_SUBMIT_LOST);
     expect_document(0, false);
@@ -524,10 +650,13 @@ int main(void) {
     const Native *profiles[] = {&cas, &noncas};
     for (unsigned i = 0; i < sizeof(profiles) / sizeof(profiles[0]); ++i) {
         test_open(profiles[i]);
+        test_glyphs(profiles[i]);
+        test_clipboard(profiles[i]);
         test_unsupported(profiles[i]);
         test_fingerprints(profiles[i]);
         test_conflicts(profiles[i]);
         test_target(profiles[i]);
+        test_status(profiles[i]);
         test_submit(profiles[i]);
         test_loss(profiles[i]);
     }

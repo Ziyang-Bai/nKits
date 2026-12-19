@@ -22,6 +22,7 @@ enum {
 };
 const char *get_documents_dir(void);
 
+void clear_cache(void);
 unsigned hwtype(void);
 unsigned int nl_hwsubtype(void);
 unsigned int nl_ndless_rev(void);

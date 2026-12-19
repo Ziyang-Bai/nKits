@@ -8,7 +8,6 @@
 
 extern uint32_t explorer_gate[], explorer_trampoline[5];
 extern void explorer_original(void);
-extern int resident_publish(volatile uint32_t *, uint32_t *, uint32_t, uint32_t);
 
 static ResidentExplore (*explore_decide)(void);
 static volatile char *documents;

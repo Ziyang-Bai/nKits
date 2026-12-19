@@ -43,13 +43,14 @@ InputEvent input_read(void) {
         case ED_VAR: return ctrl ? (InputEvent){INPUT_CHARACTER, 0x2192} : (InputEvent){INPUT_SYMBOLS, 0};
         case '\n': action = INPUT_NEWLINE; break;
         case '\t': action = INPUT_TAB; break;
+        case ' ': return shift ? (InputEvent){INPUT_WIDTH, 0} : (InputEvent){INPUT_CHARACTER, ' '};
         default:
             if (!ctrl) return (InputEvent){INPUT_CHARACTER, key.code};
             switch (key.code) {
                 case 'a': action = INPUT_SELECT_ALL; break;
                 case 'c': action = shift ? INPUT_SEND : INPUT_COPY; break;
                 case 'x': action = INPUT_CUT; break;
-                case 'v': action = INPUT_PASTE; break;
+                case 'v': action = shift ? INPUT_HISTORY : INPUT_PASTE; break;
                 case 'g': action = INPUT_GOTO; break;
                 case 'n': action = INPUT_NEW; break;
                 case 'o': action = INPUT_OPEN; break;

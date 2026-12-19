@@ -42,8 +42,10 @@ int gui_gc_getCharWidth(Gc gc, gui_gc_Font font, short value) {
     return value == 'i' ? 3 : value == 0x4e2d ? 12 : 7;
 }
 int gui_gc_getStringWidth(Gc gc, gui_gc_Font font, char *text, int start, int length) {
-    (void)gc; (void)font; (void)text; (void)start; (void)length;
-    return 14;
+    const uint16_t *line = (const uint16_t *)text;
+    int width = 0;
+    for (int i = 0; i < length; ++i) width += gui_gc_getCharWidth(gc, font, line[start + i]);
+    return width;
 }
 void gui_gc_drawString(Gc gc, char *text, int x, int y, gui_gc_StringMode mode) {
     const uint16_t *wide = (const uint16_t *)text;
@@ -188,13 +190,18 @@ static void editor_bars(void) {
     ui_draw_header(NULL, &ui_themes[0], "TaskManager - 设置");
     assert(lines[0].top >= 0 && lines[0].bottom <= UI_LIST_Y - 2);
     line_count = 0;
-    ui_draw_editor_header(NULL, &ui_themes[0], "nEdit", "中文.txt", true, "插入");
+    ui_draw_editor_header(NULL, &ui_themes[0], "中文.txt", true, "Ctrl Shift CAPS ASCII");
+    assert(line_count == 3 && lines[0].text[0] == 0x4e2d && lines[0].text[1] == 0x6587);
+    assert(lines[0].clip_x + lines[0].clip_w <= lines[1].x && lines[1].text[0] == '*');
+    assert(lines[1].clip_x + lines[1].clip_w <= lines[2].x);
+    assert(lines[2].clip_w >= 7 * (int)strlen("Ctrl Shift CAPS ASCII"));
     for (unsigned i = 0; i < line_count; ++i)
         assert(lines[i].top >= 0 && lines[i].bottom <= 24);
     line_count = 0;
-    ui_draw_editor_status(NULL, &ui_themes[0], "行1 列1", "148字节");
+    ui_draw_editor_status(NULL, &ui_themes[0], "行1 列1", "UTF-16LE   12345678 B");
+    assert(line_count == 2 && lines[0].clip_x + lines[0].clip_w <= lines[1].x);
     for (unsigned i = 0; i < line_count; ++i)
-        assert(lines[i].top >= UI_EDITOR_STATUS_Y && lines[i].bottom <= UI_FOOTER_Y);
+        assert(lines[i].top >= UI_FOOTER_Y && lines[i].bottom <= UI_HEIGHT);
 }
 
 static void checkboxes(void) {

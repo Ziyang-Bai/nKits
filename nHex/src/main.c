@@ -12,6 +12,7 @@ int main(int argc, char **argv) {
     }
     association_init(argc > 0 ? argv[0] : NULL);
     if (!app_init(&app, initial_path)) {
+        app_destroy(&app);
         return 1;
     }
     app_run(&app);

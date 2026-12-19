@@ -6,10 +6,10 @@
 
 enum {
     SYMBOL_PUNCT = 1, SYMBOL_CONSTANTS, SYMBOL_RELATIONS, SYMBOL_CATALOG,
-    SYMBOL_ASCII, SYMBOL_ASCII_PUNCT, SYMBOL_ASCII_RELATIONS
+    SYMBOL_ASCII, SYMBOL_ASCII_PUNCT, SYMBOL_ASCII_RELATIONS, SYMBOL_CHINESE_PUNCT
 };
 
-uint32_t editor_symbol(unsigned page);
+uint32_t editor_symbol(unsigned page, bool full_width);
 
 typedef enum { SYMBOL_MOVE, SYMBOL_ACCEPT, SYMBOL_CANCEL } SymbolStep;
 SymbolStep editor_symbol_step(KeyRepeat *repeat, unsigned *selected, unsigned count,

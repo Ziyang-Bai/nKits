@@ -1,7 +1,9 @@
 #include "name_editor.h"
 #include "name_ime.h"
 #include "nEdit/pinyin/engine.h"
+#include "nEdit/pinyin/learning.h"
 
+#include <fcntl.h>
 #include <limits.h>
 #include <stdio.h>
 #include <stdlib.h>
@@ -302,6 +304,26 @@ int TCT_Local_Control_Interrupts(int next) {
     return previous;
 }
 
+int resident_open(const char *path, int flags, int mode) {
+    return open(path, flags, mode);
+}
+
+int resident_write(int fd, const void *data, unsigned size) {
+    return write(fd, data, size);
+}
+
+int resident_close(int fd) {
+    return close(fd);
+}
+
+int resident_remove(const char *path) {
+    return remove(path);
+}
+
+int resident_rename(const char *from, const char *to) {
+    return rename(from, to);
+}
+
 int nl_exec(const char *path, int argc, char *argv[]) {
     CHECK(argc == 1);
     char *args[] = {(char *)path, argv[0]};
@@ -309,6 +331,7 @@ int nl_exec(const char *path, int argc, char *argv[]) {
     PinyinOptions options = {0};
     CHECK(host);
     mask = -1;
+    pinyin_learning_load(pinyin_learning, documents, false);
     int status = pinyin_run(host, &options);
     CHECK(mask == -1);
     mask = 0;
@@ -395,6 +418,11 @@ static void test_pinyin(void) {
     compose(&app, accept, 2);
     CHECK(app.view == APP_RESULT && !app.editor.text);
     CHECK(!unlink(path));
+    CHECK(!unlink(pinyin_learning->path));
+    snprintf(path, sizeof(path), "%s/ndless/nkits", documents);
+    CHECK(!rmdir(path));
+    snprintf(path, sizeof(path), "%s/ndless", documents);
+    CHECK(!rmdir(path));
     CHECK(!rmdir(documents));
 }
 

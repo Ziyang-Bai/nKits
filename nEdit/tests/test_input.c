@@ -2,6 +2,9 @@
 
 int main(void) {
     test_keys();
+    PLAY(TAP(SPACE), CHORD(800, SHIFT, SPACE), RELEASE, TAP(SHIFT), TAP(SPACE), TAP(SPACE));
+    expect(INPUT_CHARACTER, ' '); expect(INPUT_WIDTH, 0); expect(INPUT_MODIFIERS, EDITOR_SHIFT);
+    expect(INPUT_WIDTH, 0); expect(INPUT_CHARACTER, ' ');
     PLAY(TAP(FLAG), CHORD(30, CTRL, FLAG), RELEASE, TAP(CAT), CHORD(30, CTRL, CAT), RELEASE,
          TAP(VAR), TAP(TRIG), TAP(QUESEXCL), TAP(PI), CHORD(30, CTRL, EQU));
     expect(INPUT_IME_NEXT, 0); expect(INPUT_IME_NEXT, 0);
@@ -32,8 +35,9 @@ int main(void) {
     expect(INPUT_DOCUMENT_HOME, 0); expect(INPUT_DOCUMENT_END, 0);
     expect(INPUT_PAGE_UP, 0); expect(INPUT_PAGE_DOWN, 0);
     PLAY({30, &KEY_NSPIRE_CTRL, &KEY_NSPIRE_SHIFT, &KEY_NSPIRE_C}, RELEASE,
-         CHORD(30, CTRL, C), RELEASE, CHORD(30, CTRL, V));
-    expect(INPUT_SEND, 0); expect(INPUT_COPY, 0); expect(INPUT_PASTE, 0);
+         CHORD(30, CTRL, C), RELEASE, CHORD(30, CTRL, V), RELEASE,
+         {30, &KEY_NSPIRE_CTRL, &KEY_NSPIRE_SHIFT, &KEY_NSPIRE_V});
+    expect(INPUT_SEND, 0); expect(INPUT_COPY, 0); expect(INPUT_PASTE, 0); expect(INPUT_HISTORY, 0);
     PLAY(HOLD(600, ENTER), RELEASE, HOLD(600, TAB), RELEASE, TAP(RET));
     expect(INPUT_NEWLINE, 0); expect(INPUT_TAB, 0); expect(INPUT_NEWLINE, 0);
     puts("PASS nEdit: native keys, modifiers, selection and repeat");

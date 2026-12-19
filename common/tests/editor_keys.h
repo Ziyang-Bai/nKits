@@ -63,7 +63,7 @@ static void test_keys(void) {
         {&KEY_NSPIRE_0, '0'}, {&KEY_NSPIRE_1, '1'}, {&KEY_NSPIRE_2, '2'},
         {&KEY_NSPIRE_3, '3'}, {&KEY_NSPIRE_4, '4'}, {&KEY_NSPIRE_5, '5'},
         {&KEY_NSPIRE_6, '6'}, {&KEY_NSPIRE_7, '7'}, {&KEY_NSPIRE_8, '8'},
-        {&KEY_NSPIRE_9, '9'}, {&KEY_NSPIRE_SPACE, ' '}, {&KEY_NSPIRE_PERIOD, '.'},
+        {&KEY_NSPIRE_9, '9'}, {&KEY_NSPIRE_PERIOD, '.'},
         {&KEY_NSPIRE_COMMA, ','}, {&KEY_NSPIRE_PLUS, '+'}, {&KEY_NSPIRE_MINUS, '-'},
         {&KEY_NSPIRE_MULTIPLY, '*'}, {&KEY_NSPIRE_DIVIDE, '/'}, {&KEY_NSPIRE_LP, '('},
         {&KEY_NSPIRE_RP, ')'}, {&KEY_NSPIRE_EQU, '='}, {&KEY_NSPIRE_NEGATIVE, '-'},

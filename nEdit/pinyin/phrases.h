@@ -20,6 +20,7 @@ typedef struct {
 } PinyinPhrases;
 
 bool pinyin_phrases_load(PinyinPhrases *list, const char *documents);
+bool pinyin_phrases_import(PinyinPhrases *list, const char *path);
 bool pinyin_phrase_add(PinyinPhrases *list, PinyinPhrase phrase);
 void pinyin_phrase_remove(PinyinPhrases *list, unsigned index);
 

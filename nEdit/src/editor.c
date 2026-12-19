@@ -300,6 +300,8 @@ bool editor_insert_span(Editor *editor, const uint8_t *data, size_t length) {
 bool editor_insert_pair(Editor *editor, uint32_t value) {
     if (value == '[') return insert(editor, (const uint8_t *)"[]", 2, 1);
     if (value == '{') return insert(editor, (const uint8_t *)"{}", 2, 1);
+    if (value == 0xff3b) return insert(editor, (const uint8_t *)"［］", 6, 3);
+    if (value == 0xff5b) return insert(editor, (const uint8_t *)"｛｝", 6, 3);
     return false;
 }
 

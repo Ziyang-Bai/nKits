@@ -1,7 +1,6 @@
 #include "app.h"
 
 #include "input.h"
-#include "common/editor_keys.h"
 #include "common/editor_symbols.h"
 #include "../../common/error.h"
 
@@ -113,7 +112,7 @@ static bool open_file(App *app, const char *path, bool check_dirty) {
     free(candidate);
     app->file_open = true;
     editor_init(&app->editor, &app->buffer);
-    set_status(app, L("Opened %.70s", "已打开 %.70s", "Ouvert : %.70s"), path);
+    app->status[0] = '\0';
     return true;
 }
 
@@ -175,8 +174,9 @@ static bool create_file(App *app, const char *path, bool check_dirty) {
     app->buffer = *candidate;
     free(candidate);
     app->file_open = true;
+    app->external = false;
     editor_init(&app->editor, &app->buffer);
-    set_status(app, L("Created %.69s", "已创建 %.69s", "Créé : %.69s"), path);
+    app->status[0] = '\0';
     return true;
 }
 
@@ -186,7 +186,7 @@ static void prompt_open(App *app) {
     char *path = ui_choose_file(&app->ui, initial, &create, false);
     if (path) {
         if (create) create_file(app, path, true);
-        else open_file(app, path, true);
+        else if (open_file(app, path, true)) app->external = false;
         free(path);
     }
 }
@@ -305,13 +305,13 @@ static void handle_character(App *app, uint32_t character) {
     }
 }
 
-static void request_exit(App *app) {
-    if (resolve_dirty(app)) {
-        app->quit = true;
-    }
+static void close_file(App *app) {
+    file_buffer_close(&app->buffer);
+    app->file_open = false;
 }
 
 static void handle_event(App *app, InputEvent event) {
+    app->status[0] = '\0';
     app->ui.modifiers = 0;
     switch (event.action) {
         case INPUT_MODIFIERS: app->ui.modifiers = event.character; break;
@@ -320,7 +320,7 @@ static void handle_event(App *app, InputEvent event) {
         case INPUT_SYMBOLS:
             if (app->editor.mode == EDIT_MODE_HEX) input_hint(app);
             else {
-                uint32_t value = editor_symbol(event.character);
+                uint32_t value = editor_symbol(event.character, false);
                 if (value) handle_character(app, value);
             }
             break;
@@ -334,7 +334,6 @@ static void handle_event(App *app, InputEvent event) {
         case INPUT_END: editor_move(&app->editor, EDIT_MOVE_END); break;
         case INPUT_TOGGLE_MODE:
             editor_toggle_mode(&app->editor);
-            set_status(app, L("%s mode", "%s 模式", "Mode %s"), app->editor.mode == EDIT_MODE_HEX ? "HEX" : "ASCII");
             break;
         case INPUT_GOTO: prompt_goto(app); break;
         case INPUT_NEW: prompt_new(app); break;
@@ -343,42 +342,47 @@ static void handle_event(App *app, InputEvent event) {
         case INPUT_SAVE: save_file(app); break;
         case INPUT_SAVE_AS: prompt_save_as(app); break;
         case INPUT_RELOAD: reload_file(app); break;
-        case INPUT_MENU: ui_show_menu(&app->ui); break;
-        case INPUT_EXIT: request_exit(app); break;
+        case INPUT_MENU: {
+            InputEvent choice = {ui_show_menu(&app->ui), 0};
+            if (choice.action != INPUT_NONE) handle_event(app, choice);
+            break;
+        }
+        case INPUT_EXIT:
+            if (resolve_dirty(app)) {
+                app->quit = app->external;
+                close_file(app);
+            }
+            break;
         case INPUT_CHARACTER: handle_character(app, event.character); break;
         case INPUT_NONE: break;
     }
 }
 
 bool app_init(App *app, const char *initial_path) {
-    bool create = false;
-    char *path = NULL;
     memset(app, 0, sizeof(*app));
-    if (!ui_init(&app->ui)) {
-        return false;
-    }
+    if (!ui_init(&app->ui)) return false;
     if (initial_path && initial_path[0]) {
-        return open_file(app, initial_path, false);
+        app->external = open_file(app, initial_path, false);
+        return app->external;
     }
-    path = ui_choose_file(&app->ui, get_documents_dir(), &create, true);
-    if (!path) {
-        return false;
-    }
-    if (!(create ? create_file(app, path, false) : open_file(app, path, false))) {
-        free(path);
-        return false;
-    }
-    free(path);
     return true;
 }
 
 void app_run(App *app) {
     while (!app->quit) {
-        const char *hint = app->status;
-        if (app->ui.modifiers == (EDITOR_CTRL | EDITOR_SHIFT)) hint = "Ctrl + Shift";
-        else if (app->ui.modifiers == EDITOR_CTRL) hint = "Ctrl";
-        else if (app->ui.modifiers == EDITOR_SHIFT) hint = "Shift";
-        ui_draw(&app->ui, &app->editor, hint);
+        if (!app->file_open) {
+            bool create = false;
+            char *path = ui_choose_file(&app->ui, get_documents_dir(), &create, true);
+            if (!path) {
+                app->quit = true;
+            } else {
+                if (create) create_file(app, path, false);
+                else open_file(app, path, false);
+                free(path);
+            }
+            continue;
+        }
+        ui_draw(&app->ui, &app->editor, app->status);
         handle_event(app, input_read());
     }
 }
@@ -387,8 +391,5 @@ void app_destroy(App *app) {
     if (app) {
         ui_destroy(&app->ui);
     }
-    if (app && app->file_open) {
-        file_buffer_close(&app->buffer);
-        app->file_open = false;
-    }
+    if (app && app->file_open) close_file(app);
 }

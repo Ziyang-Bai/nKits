@@ -15,9 +15,11 @@
 #define PIXELS (UI_WIDTH * UI_HEIGHT)
 
 static uint16_t frame[PIXELS], cache[PIXELS], expected[PIXELS];
-static uint16_t strings[16][UI_LINE_UNITS], ink;
+static uint16_t strings[48][UI_LINE_UNITS], ink;
 static unsigned string_count;
-static int string_x[16], string_y[16], string_width[16];
+static int string_x[48], string_y[48], string_width[48];
+static uint32_t seconds;
+static bool available = true;
 static unsigned begin_count, finish_count, port_count;
 static void *active_port;
 static int clip_x, clip_y, clip_width, clip_height;
@@ -26,16 +28,12 @@ const char *ui_text_for(UiLanguage language, const char *english, const char *ch
     return language == UI_CHINESE ? chinese : language == UI_FRENCH ? french : english;
 }
 
-unsigned resident_lock(void) {
-    return 0;
-}
-
-void resident_unlock(unsigned mask) {
-    (void)mask;
+uint32_t resident_seconds(void) {
+    return seconds;
 }
 
 volatile uint16_t *resident_framebuffer(void) {
-    return frame;
+    return available ? frame : NULL;
 }
 
 static int begin(Gc gc) {
@@ -89,12 +87,13 @@ static void fill(Gc gc, int x, int y, int width, int height) {
 static void text(Gc gc, char *value, int x, int y, gui_gc_StringMode mode) {
     (void)gc;
     CHECK(mode == (GC_SM_MIDDLE | GC_SM_NORMAL));
-    CHECK(x == clip_x && y == clip_y + clip_height / 2);
+    CHECK(x >= clip_x && x < clip_x + clip_width && y == clip_y + clip_height / 2);
     CHECK(string_count < sizeof(strings) / sizeof(*strings));
     string_x[string_count] = clip_x;
     string_y[string_count] = clip_y;
     string_width[string_count] = clip_width;
     const uint16_t *line = (const uint16_t *)value;
+    cache[y * UI_WIDTH + x] = line[0];
     unsigned i = 0;
     do {
         CHECK(i < UI_LINE_UNITS);
@@ -123,12 +122,12 @@ static unsigned overlay(ImeUi *ui) {
     for (unsigned y = 0; y < UI_HEIGHT; ++y) {
         for (unsigned x = 0; x < UI_WIDTH; ++x) {
             unsigned at = y * UI_WIDTH + x;
-            bool inside = x >= ui->x && x < ui->x + ui->width &&
-                          y >= ui->y && y < ui->y + ui->height;
+            bool inside = x >= ui->panel.x && x < ui->panel.x + ui->panel.width &&
+                          y >= ui->panel.y && y < ui->panel.y + ui->panel.height;
             CHECK(frame[at] == (inside ? cache[at] : expected[at]));
         }
     }
-    return (ui->y + ui->height / 2) * UI_WIDTH + ui->x + 2;
+    return (ui->panel.y + ui->panel.height / 2) * UI_WIDTH + ui->panel.x + 2;
 }
 
 static void underlay(ImeUi *ui) {
@@ -139,16 +138,18 @@ static void underlay(ImeUi *ui) {
     ime_ui_restore(ui);
     CHECK(!memcmp(frame, expected, sizeof(frame)));
 
-    ime_ui_show(ui);
+    ui->panel.visible = true;
     overlay(ui);
     frame[middle] = expected[middle] = 0x9876;
     ime_ui_restore(ui);
     CHECK(!memcmp(frame, expected, sizeof(frame)));
 
-    ime_ui_show(ui);
+    ui->panel.visible = true;
     overlay(ui);
     for (unsigned i = 0; i < PIXELS; ++i) frame[i] = expected[i] = 0x2222;
-    ime_ui_hide(ui);
+    available = false;
+    ime_ui_restore(ui);
+    available = true;
     ime_ui_restore(ui);
     ime_ui_paint(ui);
     CHECK(!memcmp(frame, expected, sizeof(frame)));
@@ -180,34 +181,32 @@ int main(void) {
     for (unsigned i = 0; i < PIXELS; ++i)
         frame[i] = expected[i] = 0x8000u | (i & 0x7fffu);
 
-    ime_ui_hint(&ui, true);
-    CHECK(!string_count && !ui.visible && !ui.backed && !begin_count);
+    ime_ui_status(&ui, 284, 2, true, false, false);
+    CHECK(rendered("中") && rendered("半"));
     ime_ui_paint(&ui);
+    CHECK(frame[11 * UI_WIDTH + 285] == 0x4e2d);
+    seconds = UINT32_MAX;
+    ime_ui_status(&ui, 258, 3, false, true, true);
+    CHECK(rendered("英") && rendered("全"));
+    ime_ui_paint(&ui);
+    CHECK(frame[11 * UI_WIDTH + 285] == expected[11 * UI_WIDTH + 285]);
+    CHECK(frame[12 * UI_WIDTH + 259] == 0x5168);
+    seconds = 0;
+    ime_ui_paint(&ui);
+    CHECK(frame[12 * UI_WIDTH + 259] == 0x5168);
+    seconds = 1;
+    ime_ui_paint(&ui);
+    CHECK(frame[12 * UI_WIDTH + 259] == 0x82f1);
+    ime_ui_restore(&ui);
     CHECK(!memcmp(frame, expected, sizeof(frame)));
 
-    string_count = 0;
-    ime_ui_hint(&ui, false);
-    CHECK(rendered("英") && !rendered("中") && string_count == 1 && ui.visible);
-    CHECK(ui.y >= UI_HEIGHT - 32 && ui.width <= 40 && ui.height <= 32);
-    underlay(&ui);
-    string_count = 0;
-    ime_ui_hint(&ui, false);
-    overlay(&ui);
-    string_count = 0;
-    ime_ui_hint(&ui, true);
-    CHECK(!string_count && !ui.visible && !ui.backed);
-    ime_ui_paint(&ui);
-    CHECK(!memcmp(frame, expected, sizeof(frame)));
-
-    ime_ui_hint(&ui, false);
-    overlay(&ui);
     ImeView view = {"nihao", {"你好", "你", "好"}, 3, 0, 0, 3};
     string_count = 0;
     ime_ui_draw(&ui, &view);
     CHECK(!rendered("中") && rendered("nihao") && rendered("你好") && rendered("1/1"));
     CHECK(rendered("1") && rendered("2") && rendered("3") && !rendered("4"));
-    CHECK(ui.x == 0 && ui.width == UI_WIDTH);
-    CHECK(ui.y >= UI_HEIGHT - 40 && ui.height <= 40);
+    CHECK(ui.panel.x == 0 && ui.panel.width == UI_WIDTH);
+    CHECK(ui.panel.y >= UI_HEIGHT - 40 && ui.panel.height <= 40);
     for (unsigned i = 0; i < view.count; ++i) {
         unsigned word = 3 + 2 * i;
         CHECK(string_y[word] == string_y[3] && string_y[word] > string_y[0]);
@@ -220,7 +219,7 @@ int main(void) {
     string_count = 0;
     ime_ui_draw(&ui, &full);
     CHECK(rendered("2/3") && rendered("5") && rendered("十"));
-    CHECK(ui.height <= 40 && string_count == 12);
+    CHECK(ui.panel.height <= 40 && string_count == 12);
     for (unsigned i = 0; i < full.count; ++i) {
         unsigned word = 3 + 2 * i;
         CHECK(rendered(full.candidates[i]));
@@ -240,7 +239,8 @@ int main(void) {
     underlay(&ui);
 
     string_count = 0;
-    ime_ui_clipboard(&ui, "中文 text", UI_CHINESE, 1, 3);
+    ime_ui_clipboard(&ui, "中文 text", UI_CHINESE, 2, 4, 1, 3);
+    CHECK(rendered("3/4  Enter 粘贴  Del 删除"));
     CHECK(rendered("中文 text") && rendered("2/3") && !rendered("1") && string_count == 3);
     underlay(&ui);
 
@@ -254,19 +254,37 @@ int main(void) {
         CHECK(!rendered(number));
     }
     overlay(&ui);
+    unsigned at = (string_y[2] + 10) * UI_WIDTH + 6;
+    uint16_t old = frame[at];
+    CHECK(old == 0x65e0);
     string_count = 0;
-    ime_ui_hint(&ui, true);
-    CHECK(!string_count && !ui.visible && !ui.backed);
+    ime_ui_draw(&ui, &view);
+    CHECK(frame[at] == old);
+    overlay(&ui);
+    CHECK(frame[at] != old);
+    available = false;
+    ime_ui_restore(&ui);
+    available = true;
     ime_ui_paint(&ui);
     CHECK(!memcmp(frame, expected, sizeof(frame)));
 
     string_count = 0;
-    ime_ui_draw(&ui, &view);
+    ime_ui_symbols(&ui, true, false, 0);
+    CHECK(rendered("，") && rendered("。") && rendered("？") && rendered("》"));
+    CHECK(string_y[7] == string_y[0] && string_y[8] > string_y[0]);
+    underlay(&ui);
+    string_count = 0;
+    ime_ui_symbols(&ui, false, false, 0);
+    CHECK(rendered("?") && rendered("!") && rendered("°") && !rendered("？"));
     overlay(&ui);
     string_count = 0;
-    ime_ui_hint(&ui, false);
-    CHECK(rendered("英"));
+    ime_ui_symbols(&ui, false, true, 1);
+    CHECK(rendered("？") && rendered("！") && rendered("°"));
     overlay(&ui);
+    ime_ui_status(&ui, 258, 3, true, true, false);
+    ime_ui_paint(&ui);
+    ime_ui_clear(&ui);
+    CHECK(frame[12 * UI_WIDTH + 259] == 0x4e2d);
     ime_ui_restore(&ui);
     CHECK(!memcmp(frame, expected, sizeof(frame)));
     CHECK(begin_count == finish_count && begin_count == 2 * port_count);

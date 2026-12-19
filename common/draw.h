@@ -14,7 +14,6 @@
 #define UI_TABLE_ROW_HEIGHT 20
 #define UI_VISIBLE_ROWS 9
 #define UI_EDITOR_Y 28
-#define UI_EDITOR_STATUS_Y 196
 #define UI_FOLDER_WIDTH 12
 #define UI_FOLDER_HEIGHT 8
 
@@ -52,8 +51,8 @@ void ui_draw_field_row(Gc gc, const UiTheme *theme, int y, const char *label,
                        const char *value, bool selected);
 void ui_draw_checkbox(Gc gc, const UiTheme *theme, int y, const char *label, bool checked, bool selected);
 void ui_draw_footer(Gc gc, const UiTheme *theme, const char *text);
-void ui_draw_editor_header(Gc gc, const UiTheme *theme, const char *app,
-                           const char *file, bool modified, const char *mode);
+void ui_draw_editor_header(Gc gc, const UiTheme *theme, const char *file,
+                           bool modified, const char *mode);
 void ui_draw_editor_status(Gc gc, const UiTheme *theme, const char *position, const char *size);
 
 #endif

@@ -259,18 +259,27 @@ void ui_draw_footer(Gc gc, const UiTheme *theme, const char *text) {
     centered_u16(gc, line, 8, UI_FOOTER_Y, UI_WIDTH - 16, UI_HEIGHT - UI_FOOTER_Y, Regular9, theme->muted);
 }
 
-void ui_draw_editor_header(Gc gc, const UiTheme *theme, const char *app,
-                           const char *file, bool modified, const char *mode) {
+static int right_edge(Gc gc, const char *text, uint16_t *line) {
+    int units = ui_utf8_to_u16(text, line, UI_LINE_UNITS);
+    gui_gc_setFont(gc, Regular9);
+    return UI_WIDTH - 8 - gui_gc_getStringWidth(gc, Regular9, (char *)line, 0, units);
+}
+
+void ui_draw_editor_header(Gc gc, const UiTheme *theme, const char *file,
+                           bool modified, const char *mode) {
+    uint16_t line[UI_LINE_UNITS];
+    int x = right_edge(gc, mode, line);
     ui_fill(gc, 0, 0, UI_WIDTH, UI_HEIGHT, theme->bg);
-    ui_draw_text(gc, app, 8, 4, Bold12, theme->fg);
-    ui_draw_row_text(gc, file, 62, 4, 178, Regular9, theme->fg);
-    if (modified) ui_draw_row_text(gc, "*", 246, 4, 20, Regular9, theme->accent);
-    ui_draw_row_text(gc, mode, 274, 4, 40, Regular9, theme->accent);
+    ui_draw_row_text(gc, file, 8, 4, x - (modified ? 32 : 16), Bold12, theme->fg);
+    if (modified) ui_draw_row_text(gc, "*", x - 18, 4, 14, Bold12, theme->accent);
+    centered_u16(gc, line, x, 2, UI_WIDTH - x, 20, Regular9, theme->accent);
     ui_fill(gc, 0, 24, UI_WIDTH, 1, theme->accent);
 }
 
 void ui_draw_editor_status(Gc gc, const UiTheme *theme, const char *position, const char *size) {
-    ui_fill(gc, 0, UI_EDITOR_STATUS_Y, UI_WIDTH, UI_FOOTER_Y - UI_EDITOR_STATUS_Y, theme->highlight_bg);
-    ui_draw_row_text(gc, position, 6, UI_EDITOR_STATUS_Y + 2, 208, Regular9, theme->fg);
-    ui_draw_row_text(gc, size, 220, UI_EDITOR_STATUS_Y + 2, 94, Regular9, theme->fg);
+    uint16_t line[UI_LINE_UNITS];
+    int x = right_edge(gc, size, line);
+    ui_fill(gc, 0, UI_FOOTER_Y, UI_WIDTH, 1, theme->muted);
+    ui_draw_row_text(gc, position, 8, UI_FOOTER_Y + 4, x - 16, Regular9, theme->fg);
+    centered_u16(gc, line, x, UI_FOOTER_Y + 2, UI_WIDTH - x, 20, Regular9, theme->muted);
 }

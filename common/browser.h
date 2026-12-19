@@ -3,6 +3,7 @@
 
 #include <stdbool.h>
 #include <stddef.h>
+#include <string.h>
 
 #define BROWSER_MAX_ITEMS 128
 #define BROWSER_NAME_MAX 128
@@ -11,6 +12,11 @@ typedef struct {
     char name[BROWSER_NAME_MAX];
     bool is_directory;
 } BrowserItem;
+
+static inline const char *browser_base_name(const char *path) {
+    const char *slash = strrchr(path, '/');
+    return slash ? slash + 1 : path;
+}
 
 bool browser_join_path(char *output, size_t capacity, const char *directory, const char *name);
 bool browser_load_directory(const char *directory, BrowserItem *items, size_t *count,

@@ -49,7 +49,9 @@ typedef enum {
     INPUT_PASTE,
     INPUT_PAIR,
     INPUT_TEMPLATE,
-    INPUT_SEND
+    INPUT_SEND,
+    INPUT_WIDTH,
+    INPUT_HISTORY
 } InputAction;
 
 typedef struct {

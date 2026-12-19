@@ -39,9 +39,10 @@ JOB_SOURCES := src/fileops.c
 JOB_HEADERS := src/fileops.h
 IME_SOURCES := src/name_ime.c src/name_editor.c src/text.c ../common/browser.c ../common/config_path.c \
 	../nEdit/src/ime.c ../nEdit/pinyin/loader.c ../nEdit/pinyin/argument.c ../nEdit/pinyin/engine.c \
-	../nEdit/pinyin/options.c
+	../nEdit/pinyin/options.c ../nEdit/pinyin/learning.c
 IME_HEADERS := src/name_ime.h src/name_editor.h src/input.h src/text.h ../nEdit/src/input.h \
-	../nEdit/src/ime.h ../nEdit/pinyin/loader.h ../nEdit/pinyin/engine.h ../nEdit/pinyin/options.h ../nEdit/pinyin/phrases.h
+	../nEdit/src/ime.h ../nEdit/pinyin/loader.h ../nEdit/pinyin/engine.h ../nEdit/pinyin/options.h ../nEdit/pinyin/phrases.h \
+	../nEdit/pinyin/learning.h ../nEdit/src/utf8.h ../common/resident.h ../common/config_path.h
 
 ifeq ($(DEBUG),TRUE)
 CFLAGS += -O0 -g

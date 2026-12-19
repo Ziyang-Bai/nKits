@@ -153,18 +153,31 @@ static void test_symbols(Ui *ui) {
     CHECK(ui_choose_symbol(ui) == 0 && key_index == key_count);
     press(&KEY_NSPIRE_RIGHT, 490);
     press(&KEY_NSPIRE_ENTER, 500);
-    CHECK(editor_symbol(SYMBOL_CONSTANTS) == 0x212f);
+    CHECK(editor_symbol(SYMBOL_CONSTANTS, false) == 0x212f);
     press(&KEY_NSPIRE_DOWN, 100);
     press(&KEY_NSPIRE_CLICK, 100);
-    CHECK(editor_symbol(SYMBOL_PUNCT) == '"');
+    CHECK(editor_symbol(SYMBOL_PUNCT, false) == '"');
     press(&KEY_NSPIRE_DOWN, 100);
     press(&KEY_NSPIRE_ENTER, 100);
-    CHECK(editor_symbol(SYMBOL_RELATIONS) == 0x2265);
+    CHECK(editor_symbol(SYMBOL_RELATIONS, false) == 0x2265);
     press(&KEY_NSPIRE_LEFT, 100);
     press(&KEY_NSPIRE_ENTER, 100);
-    CHECK(editor_symbol(SYMBOL_ASCII) == '~');
+    CHECK(editor_symbol(SYMBOL_ASCII, false) == '~');
     press(&KEY_NSPIRE_ESC, 100);
     CHECK(!editor_template(TEMPLATE_TRIG));
+    key_count = key_index = 0;
+    press(&KEY_NSPIRE_ENTER, 100);
+    CHECK(editor_symbol(SYMBOL_PUNCT, true) == 0xff1f);
+    press(&KEY_NSPIRE_ENTER, 100);
+    CHECK(editor_symbol(SYMBOL_CHINESE_PUNCT, false) == 0xff0c);
+    press(&KEY_NSPIRE_DOWN, 100);
+    press(&KEY_NSPIRE_ENTER, 100);
+    CHECK(editor_symbol(SYMBOL_CHINESE_PUNCT, true) == 0xff06);
+    press(&KEY_NSPIRE_ESC, 100);
+    CHECK(!editor_symbol(SYMBOL_CHINESE_PUNCT, true));
+    ui->full_width = true;
+    press(&KEY_NSPIRE_ENTER, 100);
+    CHECK(ui_choose_symbol(ui) == 0xff01);
 }
 #endif
 

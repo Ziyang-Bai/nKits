@@ -113,6 +113,40 @@ Gc ui_gc_copy(Gc source) {
     return gc;
 }
 
+bool ui_pause_refresh(UiRefresh *refresh) {
+    uint32_t marker = *(volatile uint32_t *)0x10000020u;
+    if (marker != 0x1042aee0u && marker != 0x10429ec0u) return true;
+
+    /* OS 6.4's display driver: context literal and TMS_Control_Timer call.
+       Resolve relocated data/code through the HAL shared by CAS and non-CAS. */
+    if (*(const uint32_t *)0x10006c94u != 0xe59f406cu) return false;
+    uint32_t slot = *(const uint32_t *)0x10006d08u;
+    uint32_t call = *(const uint32_t *)0x10006e90u;
+    if (slot < 0x10000000u || slot > 0x13fffffcu || (slot & 3) ||
+        (call & 0xff000000u) != 0xeb000000u) return false;
+    uint32_t context = *(const uint32_t *)(uintptr_t)slot;
+    if (context < 0x10000000u || context > 0x13ffff7cu || (context & 3))
+        return false;
+    uint8_t *timer = (uint8_t *)(uintptr_t)context + 0x10;
+    if (*(const uint32_t *)(timer + 0x0c) != 0x54494d45u ||
+        memcmp(timer + 0x10, "DISPCPY", 8)) return false;
+    uintptr_t control = 0x10006e98u + ((int32_t)(call << 8) >> 6);
+    if (control < 0x10000000u || control >= 0x14000000u) return false;
+    if (*(volatile uint8_t *)(timer + 0x20)) {
+        refresh->control = (int (*)(void *, unsigned))control;
+        if (refresh->control(timer, 4)) return false;
+        refresh->timer = timer;
+    }
+    return true;
+}
+
+void ui_resume_refresh(UiRefresh *refresh) {
+    if (refresh->timer) {
+        refresh->control(refresh->timer, 5);
+        refresh->timer = NULL;
+    }
+}
+
 bool ui_canvas_open(UiCanvas *canvas) {
     unsigned mask = interrupt_mask();
     if (!source) source = gui_gc_global_GC();

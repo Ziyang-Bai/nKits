@@ -14,10 +14,11 @@ typedef struct {
     Editor editor;
     Ui ui;
     bool file_open;
+    bool external;
     bool quit;
     bool caps_lock;
     bool pinyin_active;
-    bool send_selection;
+    InputAction clipboard_action;
     uint8_t *clipboard;
     size_t clipboard_length;
     char status[NEDIT_STATUS_MAX];

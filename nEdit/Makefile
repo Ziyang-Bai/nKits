@@ -12,13 +12,13 @@ HOST_CC ?= cc
 
 TARGET := nedit
 CORE_SOURCES := src/main.c src/app.c src/editor.c src/text_buffer.c src/input.c \
-	src/encoding.c src/settings.c src/ime.c src/ime_ui.c
+	src/encoding.c src/settings.c src/ime.c src/ime_ui.c src/menu.c
 SOURCES := $(CORE_SOURCES) src/ui.c
 COMMON_OBJECTS := build/common_draw.o build/common_ui.o build/common_association.o \
 	build/common_editor_keys.o build/common_editor_symbols.o \
 	build/common_browser.o build/common_config_path.o build/common_error.o build/pinyin_loader.o
 OBJECTS := $(SOURCES:.c=.o) $(COMMON_OBJECTS)
-LEGACY_OBJECTS := $(patsubst src/%.c,build/legacy/%.o,$(CORE_SOURCES) src/ui_legacy.c) \
+LEGACY_OBJECTS := $(patsubst src/%.c,build/legacy/%.o,$(SOURCES) src/ui_legacy.c) \
 	$(COMMON_OBJECTS)
 IME_PROBE_OBJECTS := build/ime_probe.o build/ime_probe_gate.o
 CPPFLAGS := -DNKITS_VERSION='"$(VERSION)"' -DNKITS_COMMIT='"$(COMMIT)"' \
@@ -37,7 +37,8 @@ endif
 .PHONY: all clean host-test ime-probe FORCE
 
 all: $(TARGET).tns $(TARGET)-legacy.tns
-src/ui.o build/legacy/ui_legacy.o: FORCE
+src/menu.o build/legacy/menu.o: FORCE
+build/legacy/menu.o build/legacy/ui.o build/legacy/ui_legacy.o: CPPFLAGS += -DNEDIT_LEGACY
 $(OBJECTS) $(LEGACY_OBJECTS) $(IME_PROBE_OBJECTS): Makefile
 
 src/%.o: src/%.c
@@ -64,7 +65,7 @@ $(TARGET).tns: $(TARGET).elf
 	rm -f $@.zehn
 
 $(TARGET)-legacy.elf: $(LEGACY_OBJECTS)
-	$(LD) $(LEGACY_OBJECTS) -o $@ $(LDFLAGS) -lnspireio -Wl,--wrap=lcd_blit
+	$(LD) $(LEGACY_OBJECTS) -o $@ $(LDFLAGS) -lnspireio -Wl,--wrap=nio_vram_pixel_set
 
 $(TARGET)-legacy.tns: $(TARGET)-legacy.elf
 	$(GENZEHN) --input $< --output $@.zehn --name "nEdit-Legacy" --240x320-support true --uses-lcd-blit true
@@ -96,7 +97,8 @@ build/test_editor: tests/test_editor.c src/editor.c src/text_buffer.c src/encodi
 
 build/test_ui build/test_browser build/test_browser_legacy: ../common/browser_ui.h ../common/editor_keys.h
 build/test_ui build/test_browser build/test_browser_legacy build/test_app: ../common/editor_symbols.h ../common/repeat.h
-build/test_browser build/test_browser_legacy: ../common/editor_symbols.c
+build/test_browser build/test_browser_legacy: ../common/editor_symbols.c src/menu.c
+build/test_ui build/test_browser build/test_browser_legacy build/test_app: ../common/input_symbols.h
 
 build/test_input: tests/test_input.c tests/libndls.h src/input.c src/input.h ../common/editor_keys.c \
 		../common/editor_keys.h ../common/editor_symbols.h ../common/repeat.h ../common/tests/editor_keys.h
@@ -104,6 +106,7 @@ build/test_input: tests/test_input.c tests/libndls.h src/input.c src/input.h ../
 	$(HOST_CC) -std=c99 -Wall -Wextra -Werror -Itests -Isrc -I.. \
 		tests/test_input.c src/input.c ../common/editor_keys.c -o $@
 
+build/test_app: pinyin/loader.h pinyin/engine.h pinyin/learning.h pinyin/phrases.h
 build/test_app: tests/test_app.c tests/libndls.h src/app.c src/editor.c src/text_buffer.c src/encoding.c $(wildcard src/*.h encoding/*) pinyin/system.h pinyin/options.h ../common/error.c ../common/error.h ../common/language.h
 	mkdir -p build
 	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -D_FILE_OFFSET_BITS=64 -Wall -Wextra -Werror -Itests -Isrc -I.. \
@@ -129,12 +132,12 @@ build/test_settings: tests/test_settings.c tests/libndls.h src/settings.c src/te
 build/test_browser: tests/test_browser.c tests/ui/libndls.h tests/libndls.h src/ui.c $(wildcard src/*.h) ../common/browser.c ../common/browser.h ../common/ui.h ../common/information.h ../common/draw.h ../common/tests/ngc.h
 	mkdir -p build
 	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
-		-Itests/ui -I../common/tests -Isrc -I.. tests/test_browser.c src/ui.c ../common/browser.c ../common/editor_symbols.c -Wl,--gc-sections -o $@
+		-Itests/ui -I../common/tests -Isrc -I.. tests/test_browser.c src/ui.c src/menu.c ../common/browser.c ../common/editor_symbols.c -Wl,--gc-sections -o $@
 
-build/test_browser_legacy: tests/test_browser.c tests/ui/libndls.h tests/ui/nspireio/nspireio.h tests/libndls.h src/ui_legacy.c $(wildcard src/*.h) ../common/browser.c ../common/browser.h ../common/ui.h ../common/information.h ../common/draw.h ../common/tests/ngc.h
+build/test_browser_legacy: tests/test_browser.c tests/ui/libndls.h tests/ui/nspireio/nspireio.h tests/libndls.h src/ui.c src/ui_legacy.c $(wildcard src/*.h) ../common/browser.c ../common/browser.h ../common/ui.h ../common/information.h ../common/draw.h ../common/tests/ngc.h
 	mkdir -p build
 	$(HOST_CC) -std=c99 -D_POSIX_C_SOURCE=200809L -DTEST_LEGACY -Wall -Wextra -Werror -ffunction-sections -fdata-sections \
-		-Itests/ui -I../common/tests -Isrc -I.. tests/test_browser.c src/ui_legacy.c ../common/browser.c ../common/editor_symbols.c -Wl,--gc-sections -o $@
+		-DNEDIT_LEGACY -Itests/ui -I../common/tests -Isrc -I.. tests/test_browser.c src/ui.c src/ui_legacy.c src/menu.c ../common/browser.c ../common/editor_symbols.c -Wl,--gc-sections -o $@
 
 host-test: build/test_editor build/test_input build/test_app build/test_ui build/test_encoding build/test_settings build/test_browser build/test_browser_legacy
 	./build/test_editor

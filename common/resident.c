@@ -8,11 +8,9 @@
 #include <string.h>
 
 #define ROOT_MAGIC 0x6e4b5253u
-#define ROOT_ABI 12u
 #define WAKE_MAGIC 0x6e4b574bu
 #define RAM_START 0x10000000u
 #define RAM_END 0x14000000u
-#define RESIDENT_SLOTS 8u
 
 typedef struct {
     uint32_t id;
@@ -90,7 +88,6 @@ typedef struct {
 extern uint32_t resident_display_gate[5], resident_time_gate[5], resident_event_gate[5];
 extern uint32_t resident_event_trampoline[5];
 extern uint32_t resident_activity_gate[5], resident_activity_trampoline[5];
-extern int resident_publish(volatile uint32_t *, uint32_t *, uint32_t, uint32_t);
 extern void resident_display_entry(void), resident_time_entry(void);
 extern void resident_event_entry(void), resident_activity_entry(void);
 
@@ -424,10 +421,7 @@ int resident_event_read(struct s_ns_event *event) {
     }
 }
 
-static void *resident_access(uint32_t id, const char *build, void *state, size_t size,
-                             ResidentTick tick, ResidentEvent event,
-                             bool *fresh, const char **error, bool install) {
-    *fresh = false;
+static ResidentRoot *resident_root(bool install, const char **error) {
     *error = NULL;
     uint32_t marker = *(volatile uint32_t *)0x10000020u;
     const ResidentPlatform *platform = NULL;
@@ -435,10 +429,6 @@ static void *resident_access(uint32_t id, const char *build, void *state, size_t
         if (platforms[i].marker == marker) platform = platforms + i;
     if (hwtype() != 1 || nl_hwsubtype() == 1 || !platform || nl_ndless_rev() < 2022) {
         *error = "CX OS 4.5.5.79 / CX II OS 6.4.0.74 / Ndless r2022 required";
-        return NULL;
-    }
-    if (!id || (install && !state) || strlen(build) != 64) {
-        *error = "Invalid resident image";
         return NULL;
     }
     root = &storage;
@@ -456,21 +446,21 @@ static void *resident_access(uint32_t id, const char *build, void *state, size_t
     if (*display != platform->refresh) {
         const uint32_t *gate = (const uint32_t *)*display;
         if (!ram_range((uintptr_t)gate, 20) || gate[0] != 0xe59ff004u ||
-            gate[1] != ROOT_MAGIC || gate[2] != ROOT_ABI ||
-            !ram_range(gate[4], sizeof(ResidentRoot))) {
+            gate[1] != ROOT_MAGIC || !ram_range(gate[4], sizeof(ResidentRoot))) {
             *error = "Display hook conflict; restart calculator";
             return NULL;
         }
-        root = (ResidentRoot *)gate[4];
-        if (root->magic != ROOT_MAGIC || root->abi != ROOT_ABI ||
-            root->size != sizeof(*root)) {
+        ResidentRoot *installed = (ResidentRoot *)gate[4];
+        if (gate[2] != RESIDENT_ABI || installed->magic != ROOT_MAGIC ||
+            installed->abi != RESIDENT_ABI || installed->size != sizeof(*installed)) {
             *error = "Restart calculator to update nKits";
             return NULL;
         }
+        root = installed;
         if (timer != display) {
             const uint32_t *time_gate = (const uint32_t *)*timer;
             if (!ram_range((uintptr_t)time_gate, 20) || time_gate[0] != 0xe59ff004u ||
-                time_gate[1] != ROOT_MAGIC || time_gate[2] != ROOT_ABI ||
+                time_gate[1] != ROOT_MAGIC || time_gate[2] != RESIDENT_ABI ||
                 time_gate[4] != (uint32_t)root) {
                 *error = "One-second hook conflict; restart calculator";
                 return NULL;
@@ -486,7 +476,7 @@ static void *resident_access(uint32_t id, const char *build, void *state, size_t
         root = &storage;
         memset(root, 0, sizeof(*root));
         root->magic = ROOT_MAGIC;
-        root->abi = ROOT_ABI;
+        root->abi = RESIDENT_ABI;
         root->size = sizeof(*root);
         root->platform = platform;
         root->touchpad_keys = is_touchpad;
@@ -570,6 +560,35 @@ static void *resident_access(uint32_t id, const char *build, void *state, size_t
         if (timer != display) *timer = (uint32_t)resident_time_gate;
         resident_unlock(mask);
     }
+    return root;
+}
+
+unsigned resident_list(ResidentInfo modules[RESIDENT_SLOTS], const char **error) {
+    if (!resident_root(false, error)) return 0;
+    unsigned count = 0;
+    unsigned mask = resident_lock();
+    /* Installation fills the last vacant slot first. */
+    for (unsigned i = RESIDENT_SLOTS; i; --i) {
+        const ResidentSlot *slot = &root->slots[i - 1];
+        if (!slot->id) continue;
+        modules[count++] = (ResidentInfo){
+            slot->id, slot->size, slot->build, slot->tick != NULL,
+            slot->event != NULL, slot->explore != NULL
+        };
+    }
+    resident_unlock(mask);
+    return count;
+}
+
+static void *resident_access(uint32_t id, const char *build, void *state, size_t size,
+                             ResidentTick tick, ResidentEvent event,
+                             bool *fresh, const char **error, bool install) {
+    *fresh = false;
+    if (!id || (install && !state) || strlen(build) != 64) {
+        *error = "Invalid resident image";
+        return NULL;
+    }
+    if (!resident_root(install, error)) return NULL;
     ResidentSlot *empty = NULL;
     for (unsigned i = 0; i < RESIDENT_SLOTS; ++i) {
         ResidentSlot *slot = &root->slots[i];

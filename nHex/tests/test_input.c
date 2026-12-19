@@ -2,6 +2,8 @@
 
 int main(void) {
     test_keys();
+    PLAY(TAP(SPACE), CHORD(800, SHIFT, SPACE), RELEASE, TAP(A));
+    expect(INPUT_CHARACTER, ' '); expect(INPUT_CHARACTER, ' '); expect(INPUT_CHARACTER, 'a');
     PLAY(TAP(CTRL), TAP(E), CHORD(490, SHIFT, DOWN), RELEASE, TAP(UP));
     expect(INPUT_MODIFIERS, EDITOR_CTRL);
     expect(INPUT_EXTEND, 0);

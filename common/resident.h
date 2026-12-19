@@ -1,6 +1,9 @@
 #ifndef NKITS_RESIDENT_H
 #define NKITS_RESIDENT_H
 
+#define RESIDENT_ABI 14
+#ifndef __ASSEMBLER__
+
 #include <libndls.h>
 #include <stddef.h>
 #include <stdint.h>
@@ -16,6 +19,18 @@ typedef enum {
     RESIDENT_EXPLORE_DENY
 } ResidentExplore;
 typedef ResidentExplore (*ResidentExplorer)(void *state);
+
+#define RESIDENT_SLOTS 18u
+
+typedef struct {
+    uint32_t id;
+    size_t size;
+    const char *build;
+    bool tick, event, explorer;
+} ResidentInfo;
+
+/* Installed modules in load order. Size counts registered state, not code or heap. */
+unsigned resident_list(ResidentInfo modules[RESIDENT_SLOTS], const char **error);
 
 void *resident_install(uint32_t id, const char *build, void *state, size_t size,
                        ResidentTick tick, ResidentEvent event,
@@ -39,6 +54,8 @@ uint32_t resident_seconds(void);
 /* Short memory-only critical sections shared with the OS timer callback. */
 unsigned resident_lock(void);
 void resident_unlock(unsigned mask);
+/* Publish an ARM jump only if both original words still match. */
+int resident_publish(volatile uint32_t *entry, uint32_t *target, uint32_t first, uint32_t second);
 /* Direct OS entries for callbacks; extension syscalls remain SDK-only. */
 void *resident_native(unsigned syscall);
 typedef int (*ResidentLoader)(const char *program, int argc, char **argv);
@@ -59,4 +76,5 @@ int resident_remove(const char *path);
 int resident_rename(const char *from, const char *to);
 
 int resident_errno(void);
+#endif
 #endif

@@ -1,15 +1,19 @@
 #include "engine.h"
 #include "system.h"
 
+#include <fcntl.h>
 #include <stdio.h>
 #include <stdlib.h>
 #include <string.h>
+#include <sys/stat.h>
+#include <unistd.h>
 
 int pinyin_module_main(int argc, char **argv);
 
 static bool startup, allow_help;
 static unsigned help_count;
-static const PinyinOptions defaults = {false, 0};
+static const PinyinOptions defaults = {0};
+static char root[] = "/tmp/nedit-pinyin-XXXXXX";
 static PinyinOptions configured;
 static bool config_open;
 static unsigned config_opens;
@@ -21,6 +25,10 @@ bool nl_isstartup(void) {
 int pinyin_system_request(PinyinSystemRequest *request) {
     (void)request;
     abort();
+}
+
+PinyinLearning *pinyin_system_learning(void) {
+    return NULL;
 }
 
 bool pinyin_system_retained(void) {
@@ -39,12 +47,49 @@ static void require(bool ok, const char *name) {
     }
 }
 
+static unsigned native_writes;
+static enum { NO_FAULT, FAIL_OPEN, FAIL_WRITE, FAIL_CLOSE, FAIL_INSTALL, FAIL_ROLLBACK } fault;
+
+int resident_open(const char *path, int flags, int mode) {
+    require(pinyin_learning->resident, "editor does not use resident I/O");
+    if (fault == FAIL_OPEN) return -1;
+    return open(path, flags, mode);
+}
+
+int resident_write(int fd, const void *data, unsigned size) {
+    ++native_writes;
+    if (fault == FAIL_WRITE && native_writes == 2) return -1;
+    return write(fd, data, size > 17 ? 17 : size);
+}
+
+int resident_close(int fd) {
+    int result = close(fd);
+    return fault == FAIL_CLOSE ? -1 : result;
+}
+
+int resident_remove(const char *path) {
+    return unlink(path);
+}
+
+int resident_rename(const char *from, const char *to) {
+    if (!access(to, F_OK)) return -1;
+    if (!strcmp(to, pinyin_learning->path)) {
+        if (fault == FAIL_ROLLBACK) return -1;
+        if (fault == FAIL_INSTALL) {
+            fault = NO_FAULT;
+            return -1;
+        }
+    }
+    return rename(from, to);
+}
+
 const char *get_documents_dir(void) {
-    return "/documents/";
+    return root;
 }
 
 void cfg_open_file(const char *path) {
-    require(!config_open && !strcmp(path, "/documents/ndless/nkits/nconfig.cfg"),
+    require(!config_open && !strncmp(path, root, strlen(root)) &&
+        !strcmp(path + strlen(root), "/ndless/nkits/nconfig.cfg"),
         "module configuration path");
     config_open = true;
     ++config_opens;
@@ -55,6 +100,8 @@ char *cfg_get(const char *key) {
     require(config_open, "configuration read while open");
     if (!strcmp(key, PINYIN_ABBREVIATION_KEY))
         return configured.abbreviation ? "1" : NULL;
+    if (!strcmp(key, PINYIN_PREDICTION_KEY)) return configured.prediction ? "1" : NULL;
+    if (!strcmp(key, PINYIN_TYPOGRAPHY_KEY)) return configured.typography ? "1" : NULL;
     for (i = 0; i < PINYIN_FUZZY_COUNT; ++i)
         if (!strcmp(key, pinyin_fuzzy_pairs[i].key))
             return configured.fuzzy & pinyin_fuzzy_pairs[i].flag ? "1" : NULL;
@@ -124,7 +171,7 @@ static void test_dictionary(void) {
 
 static void test_personal(void) {
     ImeView view;
-    PinyinOptions fuzzy = {false, PINYIN_FUZZY_N_L};
+    PinyinOptions fuzzy = {.fuzzy = PINYIN_FUZZY_N_L};
     pinyin_lookup("ni", 0, &fuzzy, &view);
     size_t original = view.total;
     require(!pinyin_phrase_add(&pinyin_phrases, (PinyinPhrase){"a!", "text"}) &&
@@ -165,7 +212,8 @@ static void test_personal(void) {
     require(pinyin_phrase_add(&pinyin_phrases, (PinyinPhrase){"nihaonihaonihao", "自定义"}),
         "add phrase beside a composed candidate");
     pinyin_lookup("nihaonihaonihao", 0, &defaults, &view);
-    require(view.total == 2 && !strcmp(view.candidates[1], "你好你好你好"), "keep composed candidate");
+    require(!strcmp(view.candidates[0], "自定义") && !strcmp(view.candidates[1], "你好你好你好") &&
+        candidate("nihaonihaonihao", "你好", &defaults), "personal, composed and prefix candidates");
     pinyin_phrases.count = 0;
 }
 
@@ -174,7 +222,7 @@ static int compare_text(const void *a, const void *b) {
 }
 
 static void test_matching(void) {
-    PinyinOptions options = {true, 0};
+    PinyinOptions options = {.abbreviation = true};
     ImeView first, view, last;
     const char **seen;
     size_t i, page, count = 0, boy = (size_t)-1, hello = (size_t)-1;
@@ -209,20 +257,20 @@ static void test_matching(void) {
     require(candidate("xi'an", "西安", &options) &&
         !candidate("xi'an", "先", &options), "full syllable boundaries with abbreviation");
     for (i = 0; i < sizeof(fuzzy) / sizeof(*fuzzy); ++i) {
-        options = (PinyinOptions){false, fuzzy[i].flag};
+        options = (PinyinOptions){.fuzzy = fuzzy[i].flag};
         require(!candidate(fuzzy[i].first, fuzzy[i].a, &defaults) &&
             !candidate(fuzzy[i].second, fuzzy[i].b, &defaults), "fuzzy disabled");
         require(candidate(fuzzy[i].first, fuzzy[i].a, &options), fuzzy[i].first);
         require(candidate(fuzzy[i].second, fuzzy[i].b, &options), fuzzy[i].second);
     }
-    options = (PinyinOptions){false, PINYIN_FUZZY_Z_ZH | PINYIN_FUZZY_AN_ANG};
+    options = (PinyinOptions){.fuzzy = PINYIN_FUZZY_Z_ZH | PINYIN_FUZZY_AN_ANG};
     require(candidate("zan", "张", &options) &&
         candidate("zhang", "赞", &options), "initial and final fuzzy compose bidirectionally");
-    options = (PinyinOptions){false, PINYIN_FUZZY_AN_ANG};
+    options = (PinyinOptions){.fuzzy = PINYIN_FUZZY_AN_ANG};
     require(candidate("lian", "良", &options) && candidate("liang", "连", &options),
         "fuzzy finals preserve medial vowels");
     require(!candidate("ba'n", "帮", &options), "fuzzy cannot cross explicit boundary");
-    options = (PinyinOptions){true, PINYIN_FUZZY_N_L | PINYIN_FUZZY_AN_ANG};
+    options = (PinyinOptions){.abbreviation = true, .fuzzy = PINYIN_FUZZY_N_L | PINYIN_FUZZY_AN_ANG};
     require(candidate("lh", "你好", &options), "fuzzy abbreviated initials");
     require(candidate("j'suang'j", "计算机", &options), "fuzzy final with mixed initials");
     require(candidate("nihao'j'suang'j", "你好计算机", &options),
@@ -234,7 +282,7 @@ static void test_matching(void) {
     pinyin_lookup("aaaaaaaaaaaaaaaaaaaaaaaaaaaaaaaa", 0, &options, &view);
     require(!view.total && !view.count, "optional lookup preserves letter limit");
 
-    options = (PinyinOptions){false, PINYIN_FUZZY_Z_ZH};
+    options = (PinyinOptions){.fuzzy = PINYIN_FUZZY_Z_ZH};
     pinyin_lookup("zi", 0, &defaults, &first);
     {
         const char *previous = NULL;
@@ -260,7 +308,7 @@ static void test_matching(void) {
         }
         require(copies == 1, "exact and indexed matches deduplicated");
     }
-    options = (PinyinOptions){true, 0};
+    options = (PinyinOptions){.abbreviation = true};
     pinyin_lookup("nh", 0, &options, &first);
     require(first.total > NEDIT_IME_CANDIDATES, "abbreviated later pages");
     seen = malloc(first.total * sizeof(*seen));
@@ -373,7 +421,7 @@ static int run(Fixture *f) {
 
 static PinyinResult step(PinyinState *state, PinyinAction value, uint32_t character, Fixture *f) {
     ImeView view;
-    pinyin_view(state, &defaults, &view);
+    pinyin_view(state, &f->options, &view);
     return pinyin_step(state, &view, (PinyinEvent){value, character}, commit_text, f);
 }
 
@@ -427,9 +475,10 @@ static void test_composition(void) {
 
     {
         unsigned i;
-        pinyin_lookup("hao", 0, &defaults, &view);
-        require(view.count >= 5, "numeric candidates available");
         for (i = 0; i < 5; ++i) {
+            pinyin_learning->count = 0;
+            pinyin_lookup("hao", 0, &defaults, &view);
+            require(view.count >= 5, "numeric candidates available");
             memset(&f, 0, sizeof(f));
             type(&f, "hao");
             action(&f, INPUT_CHARACTER);
@@ -437,6 +486,7 @@ static void test_composition(void) {
             action(&f, INPUT_IME_NEXT);
             require(run(&f) == 1 && !strcmp(f.text, view.candidates[i]), "number chooses");
         }
+        pinyin_learning->count = 0;
     }
 
     memset(&f, 0, sizeof(f));
@@ -471,7 +521,8 @@ static void test_composition(void) {
     action(&f, INPUT_BACKSPACE);
     type(&f, "1");
     action(&f, INPUT_IME_NEXT);
-    require(run(&f) == 1 && !strcmp(f.text, "你"), "backspace separator");
+    require(run(&f) == 1 && !strcmp(f.text, view.candidates[0]),
+        "backspace separator restores the previous preference");
 
     memset(&f, 0, sizeof(f));
     f.failures = 1;
@@ -547,10 +598,11 @@ static void test_composition(void) {
     type(&f, "ni");
     action(&f, INPUT_MODIFIERS);
     action(&f, INPUT_CAPS_LOCK);
+    action(&f, INPUT_WIDTH);
     type(&f, "hao ");
     action(&f, INPUT_IME_NEXT);
-    require(run(&f) == 1 && f.forwards == 2 && f.commits == 1 && !strcmp(f.text, "你好"),
-        "modifier indicators preserve the composition");
+    require(run(&f) == 1 && f.forwards == 3 && f.forwarded[2] == INPUT_WIDTH &&
+        f.commits == 1 && !strcmp(f.text, "你好"), "modifiers and width preserve composition");
 
     memset(&f, 0, sizeof(f));
     type(&f, "nihao");
@@ -688,16 +740,19 @@ static void test_navigation(void) {
         "separator backspace restores candidates");
 
     pinyin_reset(&state);
-    type_state(&state, "nihaonihaonihao", &f);
+    require(pinyin_phrase_add(&pinyin_phrases, (PinyinPhrase){"aaaav", "你好你好你好"}),
+        "last page alias");
+    type_state(&state, "aaaav", &f);
     pinyin_view(&state, &defaults, &view);
     require(view.count > 0 && view.count < NEDIT_IME_CANDIDATES &&
         view.page == (view.total - 1) / NEDIT_IME_CANDIDATES, "partial last page available");
     require(pinyin_step(&state, &view,
         (PinyinEvent){PINYIN_ACTION_TEXT, '1' + view.count}, commit_text, &f) == PINYIN_CONSUMED &&
-        !strcmp(state.preedit, "nihaonihaonihao") && !f.commits,
+        !strcmp(state.preedit, "aaaav") && !f.commits,
         "missing last page number consumed without committing");
     require(step(&state, PINYIN_ACTION_TEXT, '1', &f) == PINYIN_CONSUMED &&
         !strcmp(f.text, "你好你好你好"), "valid last page number commits");
+    pinyin_phrases.count = 0;
 }
 
 static void test_limits(void) {
@@ -745,7 +800,7 @@ static void test_option_events(void) {
     ImeView view;
     PinyinState state;
     const char *chosen;
-    f.options = (PinyinOptions){true, PINYIN_FUZZY_N_L};
+    f.options = (PinyinOptions){.abbreviation = true, .fuzzy = PINYIN_FUZZY_N_L};
     pinyin_lookup("lh", 1, &f.options, &view);
     require(view.page == 1 && view.count > 1, "optional navigation fixture");
     chosen = view.candidates[1];
@@ -756,7 +811,7 @@ static void test_option_events(void) {
     action(&f, INPUT_IME_NEXT);
     require(run(&f) == 1 && !strcmp(f.text, chosen), "optional page and selection commit");
     memset(&f, 0, sizeof(f));
-    f.options = (PinyinOptions){true, PINYIN_FUZZY_AN_ANG};
+    f.options = (PinyinOptions){.abbreviation = true, .fuzzy = PINYIN_FUZZY_AN_ANG};
     type(&f, "j'suang'j ");
     action(&f, INPUT_IME_NEXT);
     require(run(&f) == 1 && !strcmp(f.text, "计算机"), "mixed fuzzy host commit");
@@ -779,7 +834,273 @@ static void test_option_events(void) {
     chosen = view.candidates[0];
     require(pinyin_step(&state, &view, (PinyinEvent){PINYIN_ACTION_TEXT, ' '},
         commit_text, &f) == PINYIN_CONSUMED && !strcmp(f.text, chosen) &&
-        !state.length, "optional clamped selection commits");
+        !strcmp(state.preedit, "h"), "abbreviated prefix on the last page leaves its suffix");
+}
+
+static void choose(PinyinState *state, Fixture *f, const char *text) {
+    ImeView view;
+    for (state->page = 0; ; ++state->page) {
+        pinyin_view(state, &f->options, &view);
+        for (unsigned i = 0; i < view.count; ++i) {
+            if (strcmp(view.candidates[i], text)) continue;
+            PinyinEvent event = {PINYIN_ACTION_TEXT, '1' + i};
+            require(pinyin_step(state, &view, event, commit_text, f) == PINYIN_CONSUMED,
+                "selection consumed");
+            return;
+        }
+        require((view.page + 1) * NEDIT_IME_CANDIDATES < view.total, text);
+    }
+}
+
+static void test_learning(void) {
+    PinyinState state;
+    ImeView view;
+    Fixture f = {0};
+    pinyin_learning_load(pinyin_learning, root, false);
+    pinyin_reset(&state);
+    type_state(&state, "nihaoshijie", &f);
+    pinyin_view(&state, &defaults, &view);
+    require(!strcmp(view.preedit, "ni'hao'shi'jie") && !strcmp(state.preedit, "nihaoshijie"),
+        "continuous input shows syllables without changing the editable spelling");
+    f.failures = 1;
+    choose(&state, &f, "你好");
+    require(!strcmp(state.preedit, "nihaoshijie") && !f.length &&
+        access(pinyin_learning->path, F_OK) != 0, "rejected prefix neither learned nor removed");
+    choose(&state, &f, "你好");
+    require(!strcmp(f.text, "你好") && !strcmp(state.preedit, "shijie") &&
+        !state.page && !state.selected && state.letters == 6, "commit a two-syllable prefix");
+    pinyin_view(&state, &defaults, &view);
+    require(!strcmp(view.preedit, "shi'jie"), "remaining syllables are segmented again");
+    step(&state, PINYIN_ACTION_EXIT, 0, &f);
+    require(!strcmp(f.text, "你好") && !state.length, "cancel leaves accepted prefix intact");
+
+    type_state(&state, "ni'hao", &f);
+    choose(&state, &f, "泥");
+    require(!strcmp(state.preedit, "hao") && state.length == 3 && state.letters == 3,
+        "prefix consumes an explicit separator");
+    f.failures = 1;
+    choose(&state, &f, "号");
+    pinyin_lookup("nihao", 0, &defaults, &view);
+    require(!strcmp(view.candidates[0], "你好") && !strcmp(state.preedit, "hao"),
+        "failed suffix cannot publish a combination");
+    choose(&state, &f, "号");
+    require(!strcmp(f.text, "你好泥号") && !state.length, "suffix commits once on retry");
+    pinyin_learning_load(pinyin_learning, root, true);
+    pinyin_lookup("nihao", 0, &defaults, &view);
+    require(!strcmp(view.candidates[0], "泥号") && !strcmp(view.candidates[1], "你好") &&
+        !strcmp(view.preedit, "ni'hao"), "resident reload sees the editor's combined word");
+    pinyin_lookup("ni", 0, &defaults, &view);
+    require(!strcmp(view.candidates[0], "泥"), "prefix preference learned separately");
+    require(pinyin_phrase_add(&pinyin_phrases, (PinyinPhrase){"nihao", "手动"}), "manual phrase");
+    type_state(&state, "nihao", &f);
+    pinyin_view(&state, &defaults, &view);
+    require(!strcmp(view.candidates[0], "手动") && !strcmp(view.candidates[1], "泥号"),
+        "manual phrases stay above learned combinations");
+    choose(&state, &f, "手动");
+    pinyin_phrases.count = 0;
+    require(!candidate("nihao", "手动", &defaults), "deleted manual phrase stays deleted");
+
+    type_state(&state, "xian", &f);
+    choose(&state, &f, "先");
+    require(native_writes > 1 && !candidate("xi'an", "先", &defaults),
+        "learned single syllable cannot cross a separator");
+    f.options.abbreviation = true;
+    type_state(&state, "nh", &f);
+    choose(&state, &f, "你好");
+    pinyin_learning_load(pinyin_learning, root, false);
+    pinyin_lookup("nh", 0, &f.options, &view);
+    require(!strcmp(view.candidates[0], "你好") && !strcmp(view.preedit, "n'h") &&
+        !candidate("nh", "你好", &defaults), "abbreviation preference respects current settings");
+
+    FILE *file = fopen(pinyin_learning->path, "ab");
+    require(file && fputs("short", file) >= 0 && !fclose(file), "interrupted log append");
+    pinyin_learning_load(pinyin_learning, root, false);
+    type_state(&state, "ni", &f);
+    choose(&state, &f, "你");
+    pinyin_learning_load(pinyin_learning, root, false);
+    pinyin_lookup("ni", 0, &defaults, &view);
+    require(!strcmp(view.candidates[0], "你") && !strcmp(view.candidates[1], "泥") &&
+        candidate("nihao", "泥号", &defaults), "short tail repaired without losing older entries");
+
+    char key[PINYIN_MAX_LETTERS + 1];
+    memset(key, 'a', PINYIN_MAX_LETTERS);
+    key[PINYIN_MAX_LETTERS] = 0;
+    f = (Fixture){0};
+    type_state(&state, key, &f);
+    for (unsigned i = 0; i < PINYIN_MAX_LETTERS; ++i) choose(&state, &f, "啊");
+    pinyin_learning_load(pinyin_learning, root, false);
+    pinyin_lookup(key, 0, &defaults, &view);
+    require(!state.length && f.length == PINYIN_PHRASE_BYTES &&
+        !strcmp(view.candidates[0], f.text) && strlen(view.preedit) == 2 * PINYIN_MAX_LETTERS - 1,
+        "maximum length combination round trips without losing any syllable");
+
+    f = (Fixture){0};
+    for (unsigned i = 0; i < 2 * PINYIN_PHRASE_LIMIT; ++i) {
+        type_state(&state, "ni", &f);
+        choose(&state, &f, i % 2 ? "你" : "泥");
+    }
+    struct stat status;
+    require(!stat(pinyin_learning->path, &status) &&
+        (size_t)status.st_size <= 2 * PINYIN_PHRASE_LIMIT * sizeof(PinyinLearned),
+        "preference changes compact the append log");
+    pinyin_learning_load(pinyin_learning, root, false);
+    pinyin_lookup("ni", 0, &defaults, &view);
+    require(!strcmp(view.candidates[0], "你") && !strcmp(view.candidates[1], "泥") &&
+        candidate("nihao", "泥号", &defaults), "compaction preserves rankings and other keys");
+}
+
+static void test_compaction(void) {
+    PinyinLearning *local = pinyin_learning, shared;
+    const PinyinLearned old = {.phrase = {"bing", "冰"}}, added = {.phrase = {"dong", "冬"}};
+    char path[FILENAME_MAX], temporary[FILENAME_MAX + 4], backup[FILENAME_MAX + 4];
+    strcpy(path, local->path);
+    snprintf(temporary, sizeof(temporary), "%s.tmp", path);
+    snprintf(backup, sizeof(backup), "%s.bak", path);
+    FILE *file = fopen(path, "wb");
+    require(file != NULL, "create full learning log");
+    for (unsigned i = 0; i < 2 * PINYIN_PHRASE_LIMIT; ++i)
+        require(fwrite(&old, sizeof(old), 1, file) == 1, "fill learning log");
+    require(!fclose(file), "close full learning log");
+
+    for (int failure = FAIL_OPEN; failure <= FAIL_ROLLBACK; ++failure) {
+        pinyin_learning_load(local, root, true);
+        native_writes = 0;
+        fault = failure;
+        pinyin_learn(&added);
+        fault = NO_FAULT;
+        require(local->count == 2 && local->records == 2 * PINYIN_PHRASE_LIMIT,
+            "failed compaction retains choice and pending compaction");
+        struct stat status;
+        require(!stat(failure == FAIL_ROLLBACK ? backup : path, &status) &&
+            (size_t)status.st_size == 2 * PINYIN_PHRASE_LIMIT * sizeof(old) &&
+            access(temporary, F_OK), "failed compaction keeps complete old log");
+        pinyin_learning_load(&shared, root, true);
+        require(shared.path[0] && shared.count == 1 && !strcmp(shared.items[0].phrase.text, "冰") &&
+            !access(path, F_OK) && access(backup, F_OK), "reload recovers previous selection");
+    }
+
+    const char *sidecars[] = {temporary, backup};
+    for (unsigned i = 0; i < 2; ++i) {
+        file = fopen(sidecars[i], "wb");
+        require(file && fputs("keep", file) >= 0 && !fclose(file), "existing learning sidecar");
+        pinyin_learning_load(local, root, true);
+        pinyin_learn(&added);
+        pinyin_learning = &shared;
+        native_writes = 0;
+        pinyin_learn(&added);
+        pinyin_learning = local;
+        require(!native_writes, "borrowing the resident cache uses foreground I/O");
+        char data[5];
+        file = fopen(sidecars[i], "rb");
+        require(file && fread(data, 1, sizeof(data), file) == 4 && !memcmp(data, "keep", 4) &&
+            !fclose(file) && !unlink(sidecars[i]), "existing sidecar left untouched");
+        pinyin_learning_load(&shared, root, true);
+        require(shared.count == 1 && !strcmp(shared.items[0].phrase.text, "冰"),
+            "sidecar conflict does not replace the log");
+    }
+
+    pinyin_learn(&added);
+    pinyin_learning_load(local, root, false);
+    require(local->records == 2 && local->count == 2 && !strcmp(local->items[0].phrase.text, "冰") &&
+        !strcmp(local->items[1].phrase.text, "冬"), "retry persists both choices after short writes");
+}
+
+static void test_prediction(void) {
+    PinyinLearning local = {0}, *saved = pinyin_learning;
+    pinyin_learning = &local;
+    PinyinState state;
+    ImeView view;
+    Fixture f = {.options = {.prediction = true}};
+    pinyin_reset(&state);
+    type_state(&state, "nihao", &f);
+    f.failures = 1;
+    choose(&state, &f, "你好");
+    require(!state.suggestions && !strcmp(state.preedit, "nihao"), "no suggestions after failed commit");
+    choose(&state, &f, "你好");
+    pinyin_view(&state, &f.options, &view);
+    require(pinyin_active(&state) && !state.length && view.preedit[0] && view.count >= 2,
+        "suggestions display without occupying editable letters");
+    unsigned learned = local.count;
+    f.failures = 1;
+    choose(&state, &f, "世界");
+    require(state.suggestions && !strcmp(f.text, "你好"), "failed suggestion can be retried");
+    choose(&state, &f, "世界");
+    require(!strcmp(f.text, "你好世界") && local.count == learned,
+        "suggestion inserts only its tail without fabricating a Pinyin spelling");
+    type_state(&state, "nihao ", &f);
+    require(state.suggestions && step(&state, PINYIN_ACTION_EXIT, 0, &f) == PINYIN_CONSUMED &&
+            !pinyin_active(&state), "Esc dismisses predictions");
+    type_state(&state, "nihao ", &f);
+    type_state(&state, "zhongguo", &f);
+    require(!state.suggestions && !strcmp(state.preedit, "zhongguo"),
+        "typing replaces the prediction panel");
+    choose(&state, &f, "中国");
+    require(state.suggestions && step(&state, PINYIN_ACTION_COMMAND, 0, &f) == PINYIN_FORWARD &&
+        !pinyin_active(&state) && !strcmp(f.text, "你好世界你好你好中国"),
+        "commands do not accept an unrequested prediction");
+    type_state(&state, "jisuan", &f);
+    choose(&state, &f, "计算");
+    choose(&state, &f, "机");
+    require(strstr(f.text, "计算机") != NULL, "dictionary completions match both spelling and Chinese");
+    require(pinyin_phrase_add(&pinyin_phrases, (PinyinPhrase){"hello", "你好同学"}), "custom continuation");
+    type_state(&state, "nihao ", &f);
+    pinyin_view(&state, &f.options, &view);
+    require(!strcmp(view.candidates[0], "同学"), "personal continuation ranked first");
+    step(&state, PINYIN_ACTION_DOWN, 0, &f);
+    step(&state, PINYIN_ACTION_NEWLINE, 0, &f);
+    require(strstr(f.text, "你好吗") != NULL, "Enter accepts the selected suggestion");
+    pinyin_phrases.count = 0;
+    pinyin_learning = saved;
+}
+
+static uint32_t previous_letter(void *context) {
+    (void)context;
+    return 'B';
+}
+
+static void test_typography(void) {
+    PinyinLearning local = {0}, *saved = pinyin_learning;
+    pinyin_learning = &local;
+    PinyinState state;
+    Fixture f = {.options = {.typography = true}};
+    pinyin_reset(&state);
+    require(pinyin_phrase_add(&pinyin_phrases, (PinyinPhrase){"mix", "中文API接口,版本3.14!"}) &&
+        pinyin_phrase_add(&pinyin_phrases, (PinyinPhrase){"code", "f(中文API,3.14);"}) &&
+        pinyin_phrase_add(&pinyin_phrases, (PinyinPhrase){"url", "https://例子.cn/x?z=3.14"}),
+        "mixed personal phrases");
+    type_state(&state, "mix code url ", &f);
+    require(!strcmp(f.text, "中文 API 接口，版本3.14!f(中文API,3.14);https://例子.cn/x?z=3.14"),
+        "only prose receives spaces and punctuation");
+    require(pinyin_phrase_add(&pinyin_phrases, (PinyinPhrase){"pi", "3.14"}), "numeric phrase");
+    type_state(&state, "pi.", &f);
+    require(!strcmp(f.text + f.length - 5, "3.14."), "punctuation after a numeric alias stays ASCII");
+    type_state(&state, "nihao,nihao ", &f);
+    pinyin_language(&state);
+    require(pinyin_english(&state, 'A', commit_text, &f) &&
+        !pinyin_english(&state, 'B', commit_text, &f), "first English letter is spaced only once");
+    pinyin_language(&state);
+    type_state(&state, "nihao .", &f);
+    require(strstr(f.text, "你好，你好 A 你好。") != NULL, "language switches keep boundaries");
+    require(step(&state, PINYIN_ACTION_TEXT, '3', &f) == PINYIN_FORWARD &&
+        step(&state, PINYIN_ACTION_TEXT, '.', &f) == PINYIN_FORWARD, "decimal point stays ASCII");
+    type_state(&state, "nihao ", &f);
+    pinyin_reset(&state);
+    require(step(&state, PINYIN_ACTION_TEXT, ',', &f) == PINYIN_FORWARD, "no stale punctuation after reset");
+
+    f = (Fixture){.options = {.typography = true}};
+    type(&f, "nihao ");
+    action(&f, INPUT_IME_NEXT);
+    PinyinEditor editor = {.host = host(&f), .previous = previous_letter};
+    editor.host.size = sizeof(editor);
+    require(pinyin_run(&editor.host, &f.options) == 1 && editor.typography && !strcmp(f.text, " 你好"),
+        "editor cursor context contributes a single space");
+    f = (Fixture){0};
+    type(&f, "mix ,");
+    action(&f, INPUT_IME_NEXT);
+    require(run(&f) == 1 && !strcmp(f.text, "中文API接口,版本3.14!") &&
+        f.forwards == 1 && f.forwarded_characters[0] == ',', "typography off preserves original input");
+    pinyin_phrases.count = 0;
+    pinyin_learning = saved;
 }
 
 static void test_host(void) {
@@ -814,11 +1135,17 @@ static void test_argument(void) {
     require(!pinyin_argument(2, NULL), "null argv");
     require(config_opens == 1 && !config_open, "module closes shared configuration");
     memset(&f, 0, sizeof(f));
-    configured = (PinyinOptions){true, PINYIN_FUZZY_AN_ANG};
+    configured = (PinyinOptions){.abbreviation = true, .fuzzy = PINYIN_FUZZY_AN_ANG};
     type(&f, "j'suang'j ");
     action(&f, INPUT_IME_NEXT);
     require(pinyin_module_main(2, args) == 1 && !strcmp(f.text, "计算机"),
         "module loads shared abbreviation and fuzzy options");
+    memset(&f, 0, sizeof(f));
+    configured = (PinyinOptions){.prediction = true, .typography = true};
+    type(&f, "zhongguo 1!");
+    action(&f, INPUT_IME_NEXT);
+    require(pinyin_module_main(2, args) == 1 && !strcmp(f.text, "中国人民！"),
+        "module loads shared prediction and Chinese punctuation settings");
     configured = defaults;
     args[1] = "--nedit-ime=1800d40c";
     require(pinyin_argument(2, args) == 0x1800d40cu, "native OS task stack pointer");
@@ -852,6 +1179,7 @@ static void test_argument(void) {
 
 
 int main(void) {
+    require(mkdtemp(root) != NULL, "temporary documents");
     test_dictionary();
     test_personal();
     test_matching();
@@ -862,7 +1190,16 @@ int main(void) {
     test_navigation();
     test_limits();
     test_host();
+    test_learning();
+    test_compaction();
+    test_prediction();
+    test_typography();
     test_argument();
+    char directory[128];
+    snprintf(directory, sizeof(directory), "%s/ndless/nkits", root);
+    require(!unlink(pinyin_learning->path) && !rmdir(directory), "remove learning log");
+    snprintf(directory, sizeof(directory), "%s/ndless", root);
+    require(!rmdir(directory) && !rmdir(root), "remove temporary documents");
     puts("pinyin tests passed");
     return 0;
 }

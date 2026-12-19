@@ -16,6 +16,10 @@ static PinyinOptions load_options(void) {
     cfg_open_file(path);
     const char *value = cfg_get(PINYIN_ABBREVIATION_KEY);
     options.abbreviation = value && !strcmp(value, "1");
+    value = cfg_get(PINYIN_PREDICTION_KEY);
+    options.prediction = value && !strcmp(value, "1");
+    value = cfg_get(PINYIN_TYPOGRAPHY_KEY);
+    options.typography = value && !strcmp(value, "1");
     for (unsigned i = 0; i < PINYIN_FUZZY_COUNT; ++i) {
         value = cfg_get(pinyin_fuzzy_pairs[i].key);
         if (value && !strcmp(value, "1")) options.fuzzy |= pinyin_fuzzy_pairs[i].flag;
@@ -41,7 +45,8 @@ int main(int argc, char **argv) {
             "It may also be placed beside either application. "
             "In nEdit, press Flag to switch input methods. "
             "Use nConfig to enable system-wide input. "
-            "No separate dictionary file is needed.\n"
+            "Choose a prefix to continue with the remaining syllables. "
+            "Selections are learned locally in ndless/nkits/pinyin.learn.\n"
             NKITS_STAGE " / " NKITS_COMMIT);
         return -1;
     }
@@ -49,5 +54,8 @@ int main(int argc, char **argv) {
     /* The synchronous native caller owns this host until pinyin_run returns. */
     PinyinOptions options = load_options();
     pinyin_phrases_load(&pinyin_phrases, get_documents_dir());
+    PinyinLearning *shared = pinyin_system_learning();
+    if (shared) pinyin_learning = shared;
+    else pinyin_learning_load(pinyin_learning, get_documents_dir(), false);
     return pinyin_run(host, &options);
 }

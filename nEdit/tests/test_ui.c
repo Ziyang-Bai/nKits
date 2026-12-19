@@ -1,4 +1,5 @@
 #include "ui.h"
+#include "ime_ui.h"
 #include "common/editor_keys.h"
 #include "common/ui.h"
 
@@ -18,6 +19,7 @@ static unsigned glyph_count;
 static int clip_x, clip_y, clip_width = UI_WIDTH, rgb, caret_x;
 static int background[UI_WIDTH], caret_color;
 static char status[64];
+static int candidate_x[5], candidate_y, candidate_width;
 static gui_gc_Font current_font;
 
 static int advance(gui_gc_Font font, uint16_t value) {
@@ -41,7 +43,12 @@ void gui_gc_setColorRGB(Gc gc, int r, int g, int b) {
 void gui_gc_drawString(Gc gc, char *text, int x, int y, gui_gc_StringMode mode) {
     const uint16_t *p = (const uint16_t *)text;
     (void)gc;
-    if (y >= UI_EDITOR_STATUS_Y && y < UI_FOOTER_Y && x < UI_WIDTH / 2) {
+    if (y >= UI_FOOTER_Y && current_font == Regular9 && p[0] >= '1' && p[0] <= '5') {
+        candidate_x[p[0] - '1'] = x;
+        candidate_y = y;
+    }
+    if (y >= UI_FOOTER_Y && p[0] == 0x4e2d) candidate_width = clip_width;
+    if (y < UI_EDITOR_Y && current_font == Regular9) {
         size_t i = 0;
         while (p[i] && i + 1 < sizeof(status)) {
             status[i] = (char)p[i];
@@ -49,7 +56,7 @@ void gui_gc_drawString(Gc gc, char *text, int x, int y, gui_gc_StringMode mode) 
         }
         status[i] = 0;
     }
-    if (y < UI_EDITOR_Y || y >= UI_EDITOR_STATUS_Y || clip_x == 0) return;
+    if (y < UI_EDITOR_Y || y >= UI_FOOTER_Y || clip_x == 0) return;
     while (*p && glyph_count < sizeof(glyphs) / sizeof(glyphs[0])) {
         int width = advance(current_font, *p), height = glyph_height(current_font, *p);
         int baseline = (mode & GC_SM_BASELINE) ? y : y + height;
@@ -63,7 +70,7 @@ void gui_gc_fillRect(Gc gc, int x, int y, int width, int height) {
     if (y == UI_EDITOR_Y)
         for (int i = x; i < x + width && i < clip_x + clip_width; ++i)
             if (i >= clip_x) background[i] = rgb;
-    if (y >= UI_EDITOR_Y && y < UI_EDITOR_STATUS_Y && width == 1 && clip_x) {
+    if (y >= UI_EDITOR_Y && y < UI_FOOTER_Y && width == 1 && clip_x) {
         caret_x = x;
         caret_color = rgb;
     }
@@ -163,6 +170,32 @@ static bool test_layout(const char *path) {
     ui.modifiers = 0;
     draw(&ui, &editor);
     CHECK(!strstr(status, "Ctrl") && !strstr(status, "Shift") && !strstr(status, "CAPS"));
+    unsigned rows = editor.visible_rows;
+    ImeView view = {.preedit = "zhong", .count = 5, .total = 6, .selected = 2,
+                    .candidates = {"钟", "种", "中华人民共和国", "重", "众"}};
+    ui.composition = &view;
+    draw(&ui, &editor);
+    CHECK(editor.visible_rows + 1 == rows && candidate_y < UI_HEIGHT);
+    CHECK(candidate_x[0] > 0 && candidate_x[4] < UI_WIDTH);
+    for (int i = 1; i < 5; ++i) CHECK(candidate_x[i] > candidate_x[i - 1]);
+    CHECK(candidate_width >= 7 * advance(Regular10, 0x4e2d));
+    view.preedit = "";
+    view.count = view.total = 0;
+    draw(&ui, &editor);
+    CHECK(editor.visible_rows == rows && caret_x == glyphs[5].x);
+    ui_destroy(&ui);
+    text_buffer_close(&buffer);
+
+    file = fopen(path, "wb");
+    CHECK(file && fputs("aＡ１ｉb", file) >= 0 && !fclose(file));
+    CHECK(text_buffer_open(&buffer, path));
+    editor_init(&editor, &buffer);
+    CHECK(ui_init(&ui));
+    CHECK(editor_move(&editor, EDIT_MOVE_END));
+    draw(&ui, &editor);
+    CHECK(glyph_count == 5 && glyphs[1].value == 'A' && glyphs[2].value == '1' && glyphs[3].value == 'i');
+    CHECK(glyphs[4].x == glyphs[0].x + glyphs[0].width + 3 * advance(Regular11, 0xff21));
+    CHECK(caret_x == glyphs[4].x + glyphs[4].width);
     ui_destroy(&ui);
     text_buffer_close(&buffer);
 

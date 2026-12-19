@@ -1,3 +1,5 @@
+#include "resident.h"
+
 .syntax unified
 .arm
 .text
@@ -70,7 +72,7 @@ resident_entry resident_activity_entry, resident_event_activity
 resident_display_gate:
     .word 0xe59ff004
     .word 0x6e4b5253
-    .word 12
+    .word RESIDENT_ABI
     .word 0
     .word 0
 .size resident_display_gate, .-resident_display_gate
@@ -80,7 +82,7 @@ resident_display_gate:
 resident_time_gate:
     .word 0xe59ff004
     .word 0x6e4b5253
-    .word 12
+    .word RESIDENT_ABI
     .word 0
     .word 0
 .size resident_time_gate, .-resident_time_gate
@@ -90,7 +92,7 @@ resident_time_gate:
 resident_event_gate:
     .word 0xe59ff004
     .word 0x6e4b5253
-    .word 12
+    .word RESIDENT_ABI
     .word 0
     .word 0
 .size resident_event_gate, .-resident_event_gate
@@ -106,7 +108,7 @@ resident_event_trampoline:
 resident_activity_gate:
     .word 0xe59ff004
     .word 0x6e4b5253
-    .word 12
+    .word RESIDENT_ABI
     .word 0
     .word 0
 .size resident_activity_gate, .-resident_activity_gate

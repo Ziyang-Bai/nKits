@@ -11,6 +11,7 @@
 
 typedef struct {
     bool initialized;
+    bool full_width;
     size_t left_x;
     const ImeView *composition;
     unsigned modifiers;
@@ -25,6 +26,7 @@ int ui_confirm_save(Ui *ui);
 char *ui_prompt(const char *title, const char *label, const char *initial);
 char *ui_choose_file(Ui *ui, const char *initial_path, bool *create, bool home);
 InputAction ui_show_menu(Ui *ui);
+int ui_clipboard_menu(const char *title, const char *const *items, unsigned count, unsigned selected);
 uint32_t ui_choose_symbol(Ui *ui);
 
 #endif

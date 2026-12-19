@@ -10,11 +10,6 @@
 #include <stdlib.h>
 #include <string.h>
 
-static const char *browser_base_name(const char *path) {
-    const char *slash = strrchr(path, '/');
-    return slash ? slash + 1 : path;
-}
-
 static int browser_select(UiCanvas *canvas, const char *directory, const BrowserItem *items,
                           size_t count, size_t selected) {
     const UiTheme *theme = &ui_themes[0];

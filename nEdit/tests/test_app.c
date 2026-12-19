@@ -2,6 +2,8 @@
 #include "input.h"
 #include "settings.h"
 #include "ime.h"
+#include "nEdit/pinyin/engine.h"
+#include "nEdit/pinyin/loader.h"
 #include "common/editor_symbols.h"
 
 #include <errno.h>
@@ -18,7 +20,7 @@
     } \
 } while (0)
 
-typedef enum { KEY, HOME, CONFIRM, PROMPT, MESSAGE, IME, ENCODING, SETTINGS, SYMBOL, DRAW, SEND } StepKind;
+typedef enum { KEY, HOME, CONFIRM, PROMPT, MESSAGE, IME, ENCODING, SETTINGS, SYMBOL, DRAW, SEND, HISTORY, CHOOSE } StepKind;
 typedef struct {
     StepKind kind;
     unsigned value;
@@ -29,7 +31,7 @@ typedef struct {
 static App app;
 static const Step *steps;
 static size_t step_count, step_index;
-static bool module_installed, first_pinyin;
+static bool module_installed, first_pinyin, typography;
 static UiLanguage language;
 
 static const Step *next_step(StepKind kind) {
@@ -62,7 +64,7 @@ void ui_draw(Ui *ui, Editor *editor, const char *message, bool caps, unsigned mo
 char *ui_choose_file(Ui *ui, const char *initial, bool *create, bool home) {
     const Step *step = next_step(HOME);
     (void)ui; (void)initial;
-    CHECK(home && !app.file_open && !app.quit);
+    CHECK(home == !app.file_open && !app.quit);
     *create = step->value != 0;
     return copy_path(step->path);
 }
@@ -85,12 +87,12 @@ const char *ui_text(const char *english, const char *chinese, const char *french
     return language == UI_CHINESE ? chinese : language == UI_FRENCH ? french : english;
 }
 InputAction ui_show_menu(Ui *ui) { (void)ui; return INPUT_NONE; }
-uint32_t editor_symbol(unsigned page) {
+uint32_t editor_symbol(unsigned page, bool full_width) {
     const Step *step = next_step(SYMBOL);
-    CHECK(page == step->value);
+    CHECK(page == step->value && full_width == app.ui.full_width);
     return step->character;
 }
-uint32_t ui_choose_symbol(Ui *ui) { (void)ui; return editor_symbol(0); }
+uint32_t ui_choose_symbol(Ui *ui) { return editor_symbol(0, ui->full_width); }
 const char *editor_template(unsigned id) {
     const Step *step = next_step(SYMBOL);
     CHECK(id == step->value);
@@ -115,24 +117,45 @@ bool settings_choose_encoding(TextEncoding *encoding, bool reopen) {
     return step->value != TEXT_ENCODING_AUTO;
 }
 bool ime_available(const char *directory) { (void)directory; return module_installed; }
-bool ime_send(const char *directory, char *text, size_t length, UiLanguage selected) {
-    const Step *step = next_step(SEND);
-    CHECK(!strcmp(directory, settings_directory()) && selected == language);
-    CHECK(length == strlen(step->path) && !memcmp(text, step->path, length));
-    return step->value != 0;
+bool pinyin_control(const char *directory, PinyinSystemRequest *call) {
+    CHECK(!strcmp(directory, settings_directory()));
+    if (call->action == PINYIN_SYSTEM_SEND) {
+        const Step *step = next_step(SEND);
+        CHECK(call->language == language && call->length == strlen(step->path));
+        CHECK(!memcmp(call->clipboard, step->path, call->length));
+        call->enabled = step->value != 0;
+        return call->enabled;
+    }
+    const Step *step = next_step(HISTORY);
+    CHECK(call->history && call->action == step->value && call->index == step->character);
+    call->enabled = call->options.clipboard = true;
+    call->history->count = step->path ? 1 : 0;
+    if (step->path) strcpy(call->history->text[0], step->path);
+    if (call->action == PINYIN_SYSTEM_READ) {
+        strcpy(call->history->text[1], "OS\n中文");
+        call->history->count = 2;
+    }
+    return true;
+}
+int ui_clipboard_menu(const char *title, const char *const *items, unsigned count, unsigned selected) {
+    const Step *step = next_step(CHOOSE);
+    CHECK(title && selected < count && step->value < count);
+    CHECK(!strcmp(items[step->value], step->path));
+    return step->value;
 }
 int ime_run(const char *directory, ImeHost *host) {
     const Step *step = next_step(IME);
     ImeView view = {.preedit = ""};
+    ((PinyinEditor *)host)->typography = typography;
     (void)directory;
     host->draw(host->context, &view);
     for (uint32_t i = 0; i < step->character; ++i) {
         InputEvent event = host->read(host->context);
-        if (event.action == INPUT_SEND) {
+        if (event.action == INPUT_SEND || event.action == INPUT_HISTORY || event.action == INPUT_EXIT) {
             CHECK(!host->forward(host->context, event));
             return 0;
         }
-        if (event.action != INPUT_CHARACTER) CHECK(host->forward(host->context, event));
+        if (event.action != INPUT_CHARACTER || !step->path) CHECK(host->forward(host->context, event));
         host->draw(host->context, &view);
     }
     if (step->path) CHECK(host->commit(host->context, step->path, strlen(step->path)));
@@ -171,24 +194,25 @@ int main(void) {
     char open_error[256], chinese_open_error[256], french_open_error[256];
     const Step save[] = {
         {KEY, INPUT_CHARACTER, 0x03c0, NULL}, {KEY, INPUT_SAVE, 0, NULL},
-        {HOME, 0, 0, NULL}
+        {KEY, INPUT_SAVE, 0, "Saved"}, {KEY, INPUT_RELOAD, 0, "No changes"},
+        {KEY, INPUT_OPEN, 0, "Reloaded"}, {HOME, 0, 0, NULL}, {KEY, INPUT_EXIT, 0, NULL}
     };
     const Step reopen[] = {
-        {KEY, INPUT_EXIT, 0, NULL}, {HOME, 0, 0, INPUT_PATH},
+        {KEY, INPUT_OPEN, 0, NULL}, {HOME, 0, 0, INPUT_PATH},
         {KEY, INPUT_EXIT, 0, NULL}, {HOME, 0, 0, NULL}
     };
     const Step cancel[] = {
         {KEY, INPUT_CHARACTER, 'A', NULL}, {KEY, INPUT_EXIT, 0, NULL},
         {CONFIRM, 3, 0, NULL}, {KEY, INPUT_CHARACTER, 'B', NULL},
-        {KEY, INPUT_SAVE, 0, NULL}, {HOME, 0, 0, NULL}
+        {KEY, INPUT_SAVE, 0, NULL}, {KEY, INPUT_EXIT, 0, NULL}
     };
     const Step discard[] = {
         {KEY, INPUT_CHARACTER, 'X', NULL}, {KEY, INPUT_EXIT, 0, NULL},
-        {CONFIRM, 2, 0, NULL}, {HOME, 0, 0, NULL}
+        {CONFIRM, 2, 0, NULL}
     };
     const Step confirm_save[] = {
         {KEY, INPUT_CHARACTER, 0x221a, NULL}, {KEY, INPUT_EXIT, 0, NULL},
-        {CONFIRM, 1, 0, NULL}, {HOME, 0, 0, NULL}
+        {CONFIRM, 1, 0, NULL}
     };
     const Step save_as[] = {
         {KEY, INPUT_CHARACTER, 'Y', NULL}, {KEY, INPUT_SAVE_AS, 0, NULL},
@@ -200,7 +224,7 @@ int main(void) {
         {KEY, INPUT_CHARACTER, 'X', NULL}, {KEY, INPUT_SAVE, 0, NULL},
         {MESSAGE, 0, 0, NULL}, {KEY, INPUT_EXIT, 0, NULL},
         {CONFIRM, 1, 0, NULL}, {MESSAGE, 0, 0, NULL},
-        {KEY, INPUT_EXIT, 0, NULL}, {CONFIRM, 2, 0, NULL}, {HOME, 0, 0, NULL}
+        {KEY, INPUT_EXIT, 0, NULL}, {CONFIRM, 2, 0, NULL}
     };
     const Step failed_open[] = {
         {MESSAGE, 1, 0, open_error}, {HOME, 0, 0, INPUT_PATH},
@@ -214,11 +238,11 @@ int main(void) {
         {KEY, INPUT_CHARACTER, 'A', NULL}, {KEY, INPUT_IME_NEXT, 0, NULL},
         {IME, 1, 0, "\xe4\xbd\xa0\xe5\xa5\xbd"},
         {KEY, INPUT_CHARACTER, 'B', NULL}, {KEY, INPUT_SAVE, 0, NULL},
-        {HOME, 0, 0, NULL}
+        {KEY, INPUT_EXIT, 0, NULL}
     };
     const Step pinyin_start[] = {
         {IME, 1, 0, "\xe4\xb8\xad\xe6\x96\x87"}, {KEY, INPUT_SAVE, 0, NULL},
-        {HOME, 0, 0, NULL}
+        {KEY, INPUT_EXIT, 0, NULL}
     };
     const Step pinyin_replace[] = {
         {KEY, INPUT_IME_NEXT, 0, NULL}, {IME, 1, 5, "中文"},
@@ -227,7 +251,19 @@ int main(void) {
         {KEY, INPUT_CAPS_LOCK, 1, NULL}, {DRAW, 0, 1, NULL},
         {KEY, INPUT_MODIFIERS, 1, NULL}, {DRAW, 1, 1, NULL},
         {KEY, INPUT_CHARACTER, 'z', NULL}, {DRAW, 0, 1, NULL},
-        {KEY, INPUT_SAVE, 0, NULL}, {HOME, 0, 0, NULL}
+        {KEY, INPUT_SAVE, 0, NULL}, {KEY, INPUT_EXIT, 0, NULL}
+    };
+    const Step width[] = {
+        {KEY, INPUT_WIDTH, 0, NULL}, {KEY, INPUT_CHARACTER, 'A', "Full-width"},
+        {KEY, INPUT_CHARACTER, 'z', NULL}, {KEY, INPUT_CHARACTER, ' ', NULL},
+        {KEY, INPUT_PAIR, '[', NULL}, {KEY, INPUT_CHARACTER, '3', NULL},
+        {KEY, INPUT_RIGHT, 0, NULL}, {KEY, INPUT_CHARACTER, '~', NULL},
+        {KEY, INPUT_CHARACTER, 0x03c0, NULL}, {KEY, INPUT_IME_NEXT, 0, NULL},
+        {IME, 0, 8, NULL}, {KEY, INPUT_CHARACTER, '1', NULL},
+        {KEY, INPUT_SYMBOLS, SYMBOL_PUNCT, NULL}, {SYMBOL, SYMBOL_CHINESE_PUNCT, 0x3002, NULL},
+        {KEY, INPUT_WIDTH, 0, NULL}, {KEY, INPUT_CHARACTER, ' ', "Half-width"},
+        {KEY, INPUT_SAVE, 0, NULL}, {KEY, INPUT_CHARACTER, '2', "Saved"},
+        {KEY, INPUT_SAVE, 0, NULL}, {KEY, INPUT_EXIT, 0, "Saved"}
     };
     const Step send[] = {
         {KEY, INPUT_SEND, 0, NULL}, {MESSAGE, 0, 0, "Select text"},
@@ -237,9 +273,25 @@ int main(void) {
         {KEY, INPUT_IME_NEXT, 0, NULL}, {IME, 0, 1, NULL},
         {KEY, INPUT_SEND, 0, NULL}, {SEND, 1, 0, "A\n中"},
         {MESSAGE, 0, 0, "Ctrl+Shift+V"}, {IME, 1, 0, NULL},
-        {KEY, INPUT_PASTE, 0, NULL}, {KEY, INPUT_SAVE, 0, NULL}, {HOME, 0, 0, NULL}
+        {KEY, INPUT_PASTE, 0, NULL}, {KEY, INPUT_SAVE, 0, NULL}, {KEY, INPUT_EXIT, 0, NULL}
+    };
+    const Step history[] = {
+        {KEY, INPUT_SELECT_ALL, 0, NULL}, {KEY, INPUT_IME_NEXT, 0, NULL}, {IME, 0, 1, NULL},
+        {KEY, INPUT_HISTORY, 0, NULL}, {HISTORY, PINYIN_SYSTEM_READ, 0, "older"},
+        {CHOOSE, 0, 0, "older"}, {CHOOSE, 1, 0, "Delete"}, {HISTORY, PINYIN_SYSTEM_DELETE, 0, "OS\n中文"},
+        {CHOOSE, 0, 0, "OS 中文"}, {CHOOSE, 0, 0, "Paste"}, {IME, 1, 0, NULL},
+        {KEY, INPUT_HISTORY, 0, NULL}, {HISTORY, PINYIN_SYSTEM_READ, 0, "other"},
+        {CHOOSE, 2, 0, "Clear history"}, {CHOOSE, 0, 0, "Cancel"},
+        {CHOOSE, 2, 0, "Clear history"}, {CHOOSE, 1, 0, "Clear history"},
+        {HISTORY, PINYIN_SYSTEM_CLEAR, 2, NULL},
+        {KEY, INPUT_SAVE, 0, NULL}, {KEY, INPUT_EXIT, 0, NULL}
+    };
+    const Step spacing[] = {
+        {KEY, INPUT_IME_NEXT, 0, NULL}, {IME, 1, 0, "汉"},
+        {KEY, INPUT_CHARACTER, 'A', NULL}, {KEY, INPUT_SAVE, 0, NULL}, {KEY, INPUT_EXIT, 0, NULL}
     };
     const Step clipboard[] = {
+        {HOME, 0, 0, INPUT_PATH},
         {KEY, INPUT_SELECT_ALL, 0, NULL}, {KEY, INPUT_PASTE, 0, NULL},
         {KEY, INPUT_COPY, 0, NULL}, {KEY, INPUT_EXIT, 0, NULL},
         {HOME, 0, 0, OUTPUT_PATH},
@@ -248,7 +300,7 @@ int main(void) {
         {KEY, INPUT_CUT, 0, NULL}, {KEY, INPUT_CUT, 0, NULL},
         {KEY, INPUT_COPY, 0, NULL}, {KEY, INPUT_DOCUMENT_HOME, 0, NULL},
         {KEY, INPUT_PASTE, 0, NULL}, {KEY, INPUT_PASTE, 0, NULL},
-        {KEY, INPUT_SAVE, 0, NULL}, {HOME, 0, 0, NULL}
+        {KEY, INPUT_SAVE, 0, NULL}, {KEY, INPUT_EXIT, 0, "Saved"}, {HOME, 0, 0, NULL}
     };
     const Step symbols[] = {
         {KEY, INPUT_MODIFIERS, 3, NULL}, {DRAW, 3, 0, NULL},
@@ -262,31 +314,31 @@ int main(void) {
         {KEY, INPUT_TEMPLATE, TEMPLATE_TRIG, NULL}, {SYMBOL, TEMPLATE_TRIG, 0, "sin()"},
         {KEY, INPUT_TEMPLATE, TEMPLATE_TEN, NULL}, {SYMBOL, TEMPLATE_TEN, 0, "10^"},
         {KEY, INPUT_CHARACTER, 'x', NULL}, {KEY, INPUT_SAVE, 0, NULL},
-        {HOME, 0, 0, NULL}
+        {KEY, INPUT_EXIT, 0, NULL}
     };
     const Step module_missing[] = {
         {KEY, INPUT_IME_NEXT, 0, NULL}, {KEY, INPUT_CHARACTER, 'C', NULL},
-        {KEY, INPUT_SAVE, 0, NULL}, {HOME, 0, 0, NULL}
+        {KEY, INPUT_SYMBOLS, SYMBOL_PUNCT, NULL}, {SYMBOL, SYMBOL_PUNCT, 0, NULL},
+        {KEY, INPUT_SAVE, 0, NULL}, {KEY, INPUT_EXIT, 0, NULL}
     };
     const Step convert[] = {
         {KEY, INPUT_SAVE_ENCODING, 0, NULL}, {ENCODING, TEXT_ENCODING_UTF16LE, 0, NULL},
-        {KEY, INPUT_EXIT, 0, NULL}, {HOME, 0, 0, NULL}
+        {KEY, INPUT_EXIT, 0, NULL}
     };
     const Step chinese[] = {
         {KEY, INPUT_CAPS_LOCK, 1, NULL},
         {KEY, INPUT_GOTO, 0, "大写锁定：开"}, {PROMPT, 0, 0, "999"},
         {MESSAGE, 0, 0, "行号格式错误或超出文件范围"},
-        {KEY, INPUT_EXIT, 0, "跳转失败"}, {HOME, 0, 0, NULL}
+        {KEY, INPUT_EXIT, 0, "跳转失败"}
     };
     const Step chinese_save[] = {
         {KEY, INPUT_CHARACTER, 'X', NULL}, {KEY, INPUT_SAVE, 0, NULL},
         {MESSAGE, 1, 0, "备份已存在：" INPUT_PATH ".nedit.backup"},
-        {KEY, INPUT_EXIT, 0, "保存失败"}, {CONFIRM, 2, 0, NULL},
-        {HOME, 0, 0, NULL}
+        {KEY, INPUT_EXIT, 0, "保存失败"}, {CONFIRM, 2, 0, NULL}
     };
     const Step chinese_open[] = {
         {MESSAGE, 1, 0, chinese_open_error}, {HOME, 0, 0, INPUT_PATH},
-        {KEY, INPUT_EXIT, 0, "已打开 " INPUT_PATH}, {HOME, 0, 0, NULL}
+        {KEY, INPUT_EXIT, 0, ""}, {HOME, 0, 0, NULL}
     };
     const Step invalid_encoding[] = {
         {MESSAGE, 1, 0, "UTF-16LE 编码序列无效，字节位置 0"}, {HOME, 0, 0, NULL}
@@ -295,23 +347,22 @@ int main(void) {
         {KEY, INPUT_CHARACTER, 0x1f600, NULL}, {KEY, INPUT_SAVE_ENCODING, 0, NULL},
         {ENCODING, TEXT_ENCODING_GBK, 0, NULL},
         {MESSAGE, 1, 0, "U+1F600 无法保存为 GBK"},
-        {KEY, INPUT_EXIT, 0, NULL}, {CONFIRM, 2, 0, NULL}, {HOME, 0, 0, NULL}
+        {KEY, INPUT_EXIT, 0, NULL}, {CONFIRM, 2, 0, NULL}
     };
     const Step french[] = {
         {KEY, INPUT_CAPS_LOCK, 1, NULL},
         {KEY, INPUT_GOTO, 0, "VERR. MAJ. OUI"}, {PROMPT, 0, 0, "999"},
         {MESSAGE, 0, 0, "Ligne incorrecte ou hors du fichier"},
-        {KEY, INPUT_EXIT, 0, "Déplacement refusé"}, {HOME, 0, 0, NULL}
+        {KEY, INPUT_EXIT, 0, "Déplacement refusé"}
     };
     const Step french_save[] = {
         {KEY, INPUT_CHARACTER, 'X', NULL}, {KEY, INPUT_SAVE, 0, NULL},
         {MESSAGE, 1, 0, "la sauvegarde existe déjà : " INPUT_PATH ".nedit.backup"},
-        {KEY, INPUT_EXIT, 0, "Enregistrement impossible"}, {CONFIRM, 2, 0, NULL},
-        {HOME, 0, 0, NULL}
+        {KEY, INPUT_EXIT, 0, "Enregistrement impossible"}, {CONFIRM, 2, 0, NULL}
     };
     const Step french_open[] = {
         {MESSAGE, 1, 0, french_open_error}, {HOME, 0, 0, INPUT_PATH},
-        {KEY, INPUT_EXIT, 0, "Ouvert : " INPUT_PATH}, {HOME, 0, 0, NULL}
+        {KEY, INPUT_EXIT, 0, ""}, {HOME, 0, 0, NULL}
     };
     const Step french_invalid_encoding[] = {
         {MESSAGE, 1, 0, "séquence UTF-16LE invalide à l’octet 0"}, {HOME, 0, 0, NULL}
@@ -320,7 +371,7 @@ int main(void) {
         {KEY, INPUT_CHARACTER, 0x1f600, NULL}, {KEY, INPUT_SAVE_ENCODING, 0, NULL},
         {ENCODING, TEXT_ENCODING_GBK, 0, NULL},
         {MESSAGE, 1, 0, "U+1F600 ne peut pas être enregistré en GBK"},
-        {KEY, INPUT_EXIT, 0, NULL}, {CONFIRM, 2, 0, NULL}, {HOME, 0, 0, NULL}
+        {KEY, INPUT_EXIT, 0, NULL}, {CONFIRM, 2, 0, NULL}
     };
     snprintf(open_error, sizeof(open_error), "cannot open file: %s", strerror(ENOENT));
     snprintf(chinese_open_error, sizeof(chinese_open_error), "无法打开文件：%s", strerror(ENOENT));
@@ -352,16 +403,26 @@ int main(void) {
     CHECK(remove(INPUT_PATH ".nedit.backup") == 0);
     write_file(INPUT_PATH, "A\n中");
     write_file(OUTPUT_PATH, "head\nreplace");
-    RUN(clipboard, INPUT_PATH);
+    RUN(clipboard, NULL);
     expect_file(INPUT_PATH, "A\n中");
     expect_file(OUTPUT_PATH, "中中head\nA\n");
     write_file(INPUT_PATH, "text");
     RUN(symbols, INPUT_PATH);
     expect_file(INPUT_PATH, "π[{sin(10^x)}]");
     module_installed = true;
+    write_file(INPUT_PATH, "");
+    RUN(width, INPUT_PATH);
+    expect_file(INPUT_PATH, "Ａｚ　［３］～π１。 2");
     write_file(INPUT_PATH, "A\n中");
     RUN(send, INPUT_PATH);
     expect_file(INPUT_PATH, "A");
+    RUN(history, INPUT_PATH);
+    expect_file(INPUT_PATH, "OS\n中文");
+    write_file(INPUT_PATH, "");
+    typography = true;
+    RUN(spacing, INPUT_PATH);
+    typography = false;
+    expect_file(INPUT_PATH, "汉 A");
     write_file(INPUT_PATH, "replace\nkeep");
     RUN(pinyin_replace, INPUT_PATH);
     expect_file(INPUT_PATH, "中文\nkeep");

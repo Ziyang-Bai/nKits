@@ -26,6 +26,8 @@ static const Step *steps;
 static size_t step_count, step_index;
 static const char *expected_title, *expected_message;
 static unsigned message_count;
+static unsigned home_calls, open_calls;
+static int confirm;
 
 bool ui_init(Ui *ui) { ui->initialized = true; return true; }
 void ui_destroy(Ui *ui) { ui->initialized = false; }
@@ -42,7 +44,9 @@ void ui_message(const char *title, const char *message) {
 int ui_confirm_save(Ui *ui) {
     (void)ui;
     CHECK(app.file_open && file_buffer_modified(&app.buffer));
-    return 2;
+    int choice = confirm;
+    confirm = 2;
+    return choice;
 }
 char *ui_prompt(const char *title, const char *label, const char *initial) {
     (void)title; (void)label; (void)initial;
@@ -50,16 +54,24 @@ char *ui_prompt(const char *title, const char *label, const char *initial) {
     return NULL;
 }
 char *ui_choose_file(Ui *ui, const char *initial, bool *create, bool home) {
-    (void)ui; (void)initial; (void)create; (void)home;
-    CHECK(false);
-    return NULL;
+    (void)ui; (void)initial;
+    CHECK(home == !app.file_open && !app.quit);
+    *create = false;
+    if (home) {
+        if (++home_calls > 1) return NULL;
+    } else if (++open_calls == 1) return NULL;
+    return strdup(INPUT_PATH);
 }
-void ui_show_menu(Ui *ui) { (void)ui; CHECK(false); }
+InputAction ui_show_menu(Ui *ui) { (void)ui; CHECK(false); return INPUT_NONE; }
 UiLanguage ui_language(void) { return language; }
 const char *ui_text(const char *english, const char *chinese, const char *french) {
     return language == UI_CHINESE ? chinese : language == UI_FRENCH ? french : english;
 }
-uint32_t editor_symbol(unsigned page) { (void)page; CHECK(false); return 0; }
+uint32_t editor_symbol(unsigned page, bool full_width) {
+    (void)page;
+    CHECK(!full_width);
+    return '?';
+}
 const char *get_documents_dir(void) { return "build"; }
 InputEvent input_read(void) {
     const Step *step;
@@ -102,7 +114,14 @@ int main(void) {
         {INPUT_CHARACTER, 0x1f, "Printable ASCII only"},
         {INPUT_CHARACTER, ' ', "Printable ASCII only"},
         {INPUT_CHARACTER, '~', NULL},
-        {INPUT_SAVE, 0, NULL}, {INPUT_EXIT, 0, NULL}
+        {INPUT_SAVE, 0, NULL}, {INPUT_SYMBOLS, 0, "Saved"},
+        {INPUT_EXIT, 0, NULL}, {INPUT_SAVE, 0, NULL},
+        {INPUT_RELOAD, 0, "Saved"}, {INPUT_OPEN, 0, "Reloaded"},
+        {INPUT_EXIT, 0, NULL}
+    };
+    const Step internal[] = {
+        {INPUT_OPEN, 0, NULL}, {INPUT_CHARACTER, '4', NULL}, {INPUT_CHARACTER, '2', NULL},
+        {INPUT_EXIT, 0, NULL}, {INPUT_EXIT, 0, NULL}
     };
     const Step english_save[] = {
         {INPUT_CHARACTER, 'A', NULL}, {INPUT_SAVE, 0, NULL}, {INPUT_EXIT, 0, "Save failed"}
@@ -117,13 +136,24 @@ int main(void) {
     remove(INPUT_PATH ".nhex.backup");
     write_file(INPUT_PATH, "text");
     CHECK(app_init(&app, INPUT_PATH));
+    confirm = 3;
     steps = input;
     step_count = sizeof(input) / sizeof(input[0]);
     step_index = 0;
     app_run(&app);
     CHECK(step_index == step_count && app.quit);
     app_destroy(&app);
-    expect_file(INPUT_PATH, "A ~t");
+    expect_file(INPUT_PATH, "A ~?");
+    CHECK(!home_calls && open_calls == 1);
+    CHECK(app_init(&app, INPUT_PATH));
+    confirm = 1;
+    steps = internal;
+    step_count = sizeof(internal) / sizeof(internal[0]);
+    step_index = 0;
+    app_run(&app);
+    CHECK(step_index == step_count && app.quit && home_calls == 2 && open_calls == 2);
+    app_destroy(&app);
+    expect_file(INPUT_PATH, "B ~?");
     CHECK(remove(INPUT_PATH) == 0);
     for (language = UI_ENGLISH; language <= UI_FRENCH; ++language) {
         expected_title = ui_text("Open failed", "打开失败", "Ouverture impossible");

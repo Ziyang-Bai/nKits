@@ -21,13 +21,15 @@ static const char *const help_lines[][3] = {
     {"Ctrl+N\tCreate file", "Ctrl+N\t新建文件", "Ctrl+N\tCréer un fichier"},
     {"Ctrl+E\tExtend size", "Ctrl+E\t扩展文件", "Ctrl+E\tAgrandir le fichier"},
     {"Ctrl+O\tOpen: browse or path", "Ctrl+O\t打开（浏览/路径）", "Ctrl+O\tOuvrir : parcourir / chemin"},
-    {"Ctrl+S\tSave", "Ctrl+S\t保存", "Ctrl+S\tEnregistrer"},
+    {"Ctrl+S\tSave and keep editing", "Ctrl+S\t保存并继续编辑", "Ctrl+S\tEnregistrer sans fermer"},
     {"Ctrl+Shift+S\tSave As", "Ctrl+Shift+S\t另存为", "Ctrl+Maj+S\tEnregistrer sous"},
     {"Ctrl+R\tReload", "Ctrl+R\t重新载入", "Ctrl+R\tRecharger"},
     {"Ctrl+G\tGo To offset", "Ctrl+G\t跳转到偏移", "Ctrl+G\tAller à un décalage"},
     {"Menu\tHelp / About", "Menu\t帮助/关于", "Menu\tAide / À propos"},
-    {"Menu\tFile associations", "Menu\t文件关联", "Menu\tAssociations de fichiers"},
-    {"Esc\tCancel / Exit", "Esc\t取消/退出", "Esc\tAnnuler / Quitter"},
+    {"Menu > File\tFile actions / associations", "Menu > 文件\t文件操作 / 关联", "Menu > Fichier\tActions / associations"},
+    {"Esc\tClose and return home", "Esc\t关闭文件并返回主页", "Esc\tFermer et revenir à l’accueil"},
+    {"Esc\tExit if opened by the OS", "Esc\t系统打开的文件直接退出", "Esc\tQuitter si ouvert par le système"},
+    {"Esc at home\tExit", "主页按 Esc\t退出", "Échap à l'accueil\tQuitter"},
 };
 
 static void show_information_pages(Ui *ui, bool about) {

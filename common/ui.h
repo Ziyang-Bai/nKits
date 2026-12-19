@@ -14,6 +14,15 @@ typedef struct {
 } UiCanvas;
 
 typedef struct {
+    void *timer;
+    int (*control)(void *, unsigned);
+} UiRefresh;
+
+/* CX II foreground tools that keep OS interrupts enabled during lcd_blit. */
+bool ui_pause_refresh(UiRefresh *refresh);
+void ui_resume_refresh(UiRefresh *refresh);
+
+typedef struct {
     void *values[6];
     int x, y;
 } UiGcState;

@@ -6,6 +6,10 @@
 
 #define PINYIN_FUZZY_COUNT 8u
 #define PINYIN_ABBREVIATION_KEY "pinyin_abbreviation"
+#define PINYIN_PUNCTUATION_KEY "pinyin_punctuation"
+#define PINYIN_PREDICTION_KEY "pinyin_prediction"
+#define PINYIN_TYPOGRAPHY_KEY "pinyin_typography"
+#define PINYIN_CLIPBOARD_KEY "pinyin_clipboard"
 
 enum {
     PINYIN_FUZZY_Z_ZH = 1u << 0,
@@ -21,6 +25,8 @@ enum {
 typedef struct {
     bool abbreviation;
     uint32_t fuzzy;
+    bool punctuation;
+    bool prediction, typography, clipboard;
 } PinyinOptions;
 
 typedef struct {

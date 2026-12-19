@@ -14,6 +14,7 @@ typedef struct {
     Editor editor;
     Ui ui;
     bool file_open;
+    bool external;
     bool quit;
     char status[NHEX_STATUS_MAX];
 } App;
